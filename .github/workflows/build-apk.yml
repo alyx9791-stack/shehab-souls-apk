@@ -36,7 +36,7 @@ jobs:
           from PIL import Image
           import glob, os
 
-          candidates = [
+          explicit = [
               "public/icon.png",
               "public/icon.jpg",
               "public/icon.jpeg",
@@ -46,21 +46,23 @@ jobs:
               "icon.jpeg",
               "icon.webp",
           ]
-          src = next((p for p in candidates if os.path.exists(p)), None)
+          src = next((p for p in explicit if os.path.exists(p)), None)
 
           if not src:
-              ignored_prefixes = ("android/", "node_modules/", ".git/", ".github/")
-              files = []
-              for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp"):
-                  for path in glob.glob(f"**/{ext}", recursive=True):
-                      norm = path.replace("\\", "/")
-                      if not norm.startswith(ignored_prefixes):
-                          files.append(norm)
-              files.sort(key=lambda p: os.path.getsize(p), reverse=True)
-              src = files[0] if files else None
+              pool = []
+              for folder in (".", "public"):
+                  if os.path.isdir(folder):
+                      for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp"):
+                          for p in glob.glob(os.path.join(folder, ext)):
+                              norm = p.replace("\\", "/")
+                              lower = norm.lower()
+                              if not any(k in lower for k in ("tile", "stone", "brick", "wall", "ground")):
+                                  pool.append(norm)
+              pool.sort(key=lambda p: (len(os.path.basename(p)) > 20, os.path.getmtime(p)), reverse=True)
+              src = pool[0] if pool else None
 
           if not src:
-              raise FileNotFoundError("لم يتم العثور على صورة الأيقونة في المستودع.")
+              raise FileNotFoundError("لم يتم العثور على صورة الخوذة في المستودع.")
 
           print("Using icon source:", src)
 
@@ -75,15 +77,12 @@ jobs:
           img = Image.open(src).convert("RGBA")
           w, h = img.size
           side = min(w, h)
-          left = (w - side) // 2
-          top = (h - side) // 2
-          cropped = img.crop((left, top, left + side, top + side))
+          cropped = img.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
 
-          inner_size = int(side * 0.88)
+          inner_size = int(side * 0.90)
           inner = cropped.resize((inner_size, inner_size), Image.Resampling.LANCZOS)
           canvas = Image.new("RGBA", (side, side), (15, 15, 18, 255))
-          offset = ((side - inner_size) // 2, (side - inner_size) // 2)
-          canvas.paste(inner, offset, inner)
+          canvas.paste(inner, ((side - inner_size) // 2, (side - inner_size) // 2), inner)
 
           for folder, size in sizes.items():
               out_dir = f"android/app/src/main/res/{folder}"
