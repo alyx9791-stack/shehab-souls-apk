@@ -1,0 +1,465 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cinzel", Georgia, serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-ar-display: "Amiri", "Cairo", Georgia, serif;
+  --font-ar-sans: "Cairo", "DM Sans", system-ui, sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100vw;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #0d0c0b;
+    color: #e6dfd4;
+    font-family: var(--font-sans);
+    touch-action: none;
+    overscroll-behavior: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  html[lang="ar"],
+  html[lang="ar"] body {
+    font-family: var(--font-ar-sans);
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+html[lang="ar"] .font-display {
+  font-family: var(--font-ar-display);
+  letter-spacing: 0.02em !important;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: max(10px, env(safe-area-inset-top));
+}
+
+.px-safe {
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+}
+
+/* ==================== HUD RESPONSIVE LAYOUT ==================== */
+.hud-top-container {
+  padding-top: max(18px, calc(env(safe-area-inset-top) + 12px));
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hud-top-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "vitals actions"
+    "boss boss";
+  align-items: start;
+  column-gap: 10px;
+  row-gap: 5px;
+}
+
+.hud-vitals {
+  grid-area: vitals;
+  width: 100%;
+  max-width: 244px;
+  min-width: 0;
+}
+
+.hud-boss {
+  grid-area: boss;
+  width: 100%;
+  max-width: 490px;
+  justify-self: center;
+  min-width: 0;
+}
+
+.hud-actions {
+  grid-area: actions;
+  justify-self: end;
+}
+
+/* ==================== TOUCH CONTROLS ANCHORS ==================== */
+.touch-stick-anchor {
+  bottom: max(22px, env(safe-area-inset-bottom));
+  left: max(20px, env(safe-area-inset-left));
+}
+
+.touch-arc-anchor {
+  bottom: max(14px, env(safe-area-inset-bottom));
+  right: max(14px, env(safe-area-inset-right));
+}
+
+.touch-arc-scale {
+  transform: scale(0.94);
+  transform-origin: bottom right;
+}
+
+@media (min-width: 640px) {
+  .touch-arc-scale {
+    transform: scale(1);
+  }
+}
+
+/* Mobile landscape compact mode (360px - 550px height): single-row 3-zone top bar + corner-tucked controls */
+@media (orientation: landscape) and (max-height: 550px) {
+  .hud-top-container {
+    padding-top: max(15px, calc(env(safe-area-inset-top) + 11px));
+    padding-left: max(14px, env(safe-area-inset-left));
+    padding-right: max(14px, env(safe-area-inset-right));
+    gap: 3px;
+  }
+
+  .hud-top-grid {
+    grid-template-columns: minmax(145px, 0.9fr) minmax(180px, 1.45fr) auto;
+    grid-template-areas: "vitals boss actions";
+    align-items: center;
+    column-gap: 12px;
+    row-gap: 0;
+  }
+
+  .hud-vitals {
+    max-width: 210px;
+  }
+
+  .hud-boss {
+    max-width: 420px;
+    justify-self: center;
+  }
+
+  .hud-status-note {
+    margin-top: 2px;
+    font-size: 0.7rem;
+  }
+
+  .hud-desktop-hint {
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+    font-size: 10px;
+  }
+
+  .touch-stick-zone {
+    top: 32%;
+    width: 34%;
+  }
+
+  .touch-stick-anchor {
+    bottom: max(12px, env(safe-area-inset-bottom));
+    left: max(14px, env(safe-area-inset-left));
+    transform: scale(0.8);
+    transform-origin: bottom left;
+    opacity: 0.78;
+  }
+
+  .touch-arc-anchor {
+    bottom: max(8px, env(safe-area-inset-bottom));
+    right: max(14px, env(safe-area-inset-right));
+  }
+
+  .touch-arc-scale {
+    transform: scale(0.82);
+    transform-origin: bottom right;
+    opacity: 0.88;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 410px) {
+  .touch-stick-anchor {
+    transform: scale(0.72);
+  }
+
+  .touch-arc-scale {
+    transform: scale(0.73);
+  }
+}
+
+/* ==================== FORCED ORIENTATION FALLBACK STAGE ==================== */
+.viewport-shell {
+  position: relative;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  background-color: #080706;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.game-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #0d0c0b;
+}
+
+/* Forced Portrait on a Landscape screen: centered column preserving portrait ergonomics */
+.viewport-shell[data-layout="portrait-framed"] .game-stage {
+  width: min(100vw, max(360px, 56dvh));
+  height: 100dvh;
+  border-left: 1px solid rgba(110, 95, 77, 0.45);
+  border-right: 1px solid rgba(110, 95, 77, 0.45);
+  box-shadow: 0 0 60px rgba(0, 0, 0, 0.9);
+}
+
+.viewport-shell[data-layout="portrait-framed"] .hud-top-container {
+  padding-top: max(18px, calc(env(safe-area-inset-top) + 12px));
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+.viewport-shell[data-layout="portrait-framed"] .hud-top-grid {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "vitals actions"
+    "boss boss";
+  row-gap: 5px;
+  column-gap: 8px;
+}
+
+.viewport-shell[data-layout="portrait-framed"] .hud-vitals {
+  max-width: 190px;
+}
+
+.viewport-shell[data-layout="portrait-framed"] .hud-boss {
+  max-width: 100%;
+}
+
+.viewport-shell[data-layout="portrait-framed"] .touch-stick-zone {
+  top: 42%;
+  width: 46%;
+}
+
+.viewport-shell[data-layout="portrait-framed"] .touch-stick-anchor {
+  bottom: max(18px, env(safe-area-inset-bottom));
+  left: 12px;
+  transform: scale(0.84);
+  transform-origin: bottom left;
+}
+
+.viewport-shell[data-layout="portrait-framed"] .touch-arc-anchor {
+  bottom: max(12px, env(safe-area-inset-bottom));
+  right: 10px;
+}
+
+.viewport-shell[data-layout="portrait-framed"] .touch-arc-scale {
+  transform: scale(0.8);
+  transform-origin: bottom right;
+}
+
+/* Forced Landscape on a Portrait screen: centered widescreen stage with HUD above & touch controls unclipped below */
+.viewport-shell[data-layout="landscape-framed"] .game-canvas-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  transform: translateY(-56%);
+  width: 100%;
+  height: min(64dvh, 58vw);
+  min-height: 220px;
+  border-top: 1px solid rgba(110, 95, 77, 0.5);
+  border-bottom: 1px solid rgba(110, 95, 77, 0.5);
+  background-color: #0d0c0b;
+  overflow: hidden;
+  box-shadow: 0 0 40px rgba(0, 0, 0, 0.85);
+}
+
+.viewport-shell[data-layout="landscape-framed"] .hud-top-container {
+  padding-top: max(18px, calc(env(safe-area-inset-top) + 12px));
+  padding-left: max(10px, env(safe-area-inset-left));
+  padding-right: max(10px, env(safe-area-inset-right));
+}
+
+.viewport-shell[data-layout="landscape-framed"] .hud-top-grid {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "vitals actions"
+    "boss boss";
+  row-gap: 6px;
+}
+
+.viewport-shell[data-layout="landscape-framed"] .touch-stick-zone {
+  top: 64%;
+  width: 44%;
+}
+
+.viewport-shell[data-layout="landscape-framed"] .touch-stick-anchor {
+  bottom: max(18px, env(safe-area-inset-bottom));
+  left: max(14px, env(safe-area-inset-left));
+  transform: scale(0.9);
+  transform-origin: bottom left;
+}
+
+.viewport-shell[data-layout="landscape-framed"] .touch-arc-anchor {
+  bottom: max(14px, env(safe-area-inset-bottom));
+  right: max(12px, env(safe-area-inset-right));
+}
+
+.viewport-shell[data-layout="landscape-framed"] .touch-arc-scale {
+  transform: scale(0.86);
+  transform-origin: bottom right;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes bannerFadeIn {
+  0% {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes subtleFloat {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.animate-souls-banner {
+  animation: bannerFadeIn 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-subtle-float {
+  animation: subtleFloat 3.6s ease-in-out infinite;
+}
+
+/* ==================== OBSIDIAN EDITORIAL UI ==================== */
+.obsidian-panel {
+  background: linear-gradient(180deg, rgba(20, 17, 14, 0.94) 0%, rgba(11, 9, 8, 0.96) 100%);
+  border: 1px solid rgba(198, 154, 82, 0.28);
+  box-shadow: 0 24px 72px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(245, 210, 156, 0.08);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.obsidian-panel-crimson {
+  background: linear-gradient(180deg, rgba(26, 14, 13, 0.94) 0%, rgba(12, 8, 8, 0.97) 100%);
+  border: 1px solid rgba(176, 66, 54, 0.42);
+  box-shadow: 0 24px 72px rgba(0, 0, 0, 0.82), inset 0 1px 0 rgba(240, 131, 101, 0.1);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.obsidian-card {
+  background: linear-gradient(180deg, rgba(24, 20, 16, 0.72) 0%, rgba(14, 12, 10, 0.84) 100%);
+  border: 1px solid rgba(120, 104, 82, 0.34);
+  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 180ms cubic-bezier(0.16, 1, 0.3, 1), transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.obsidian-card:hover {
+  border-color: rgba(217, 155, 76, 0.56);
+}
+
+.editorial-divider {
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, rgba(217, 155, 76, 0.48) 50%, transparent 100%);
+}
+
+.obsidian-btn-primary {
+  background: linear-gradient(180deg, #c97328 0%, #994f15 100%);
+  border: 1px solid rgba(245, 199, 132, 0.52);
+  color: #fcf7ef;
+  box-shadow: 0 8px 28px rgba(184, 103, 36, 0.28), inset 0 1px 0 rgba(255, 232, 191, 0.26);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), filter 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.obsidian-btn-primary:hover {
+  filter: brightness(1.08);
+  box-shadow: 0 10px 32px rgba(217, 130, 50, 0.36), inset 0 1px 0 rgba(255, 238, 204, 0.32);
+}
+
+.obsidian-btn-primary:active {
+  transform: scale(0.98);
+}
+
+.obsidian-btn-secondary {
+  background: linear-gradient(180deg, rgba(38, 30, 22, 0.88) 0%, rgba(22, 18, 14, 0.92) 100%);
+  border: 1px solid rgba(198, 154, 82, 0.34);
+  color: #f3dfba;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.obsidian-btn-secondary:hover {
+  border-color: rgba(245, 199, 132, 0.65);
+  background: linear-gradient(180deg, rgba(50, 39, 28, 0.94) 0%, rgba(28, 22, 17, 0.95) 100%);
+}
+
+.obsidian-btn-secondary:active {
+  transform: scale(0.98);
+}
+
+.obsidian-btn-ghost {
+  background: rgba(14, 12, 10, 0.68);
+  border: 1px solid rgba(138, 122, 100, 0.32);
+  color: #dfd6c7;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms cubic-bezier(0.16, 1, 0.3, 1), color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.obsidian-btn-ghost:hover {
+  border-color: rgba(217, 155, 76, 0.58);
+  color: #faf4ea;
+}
+
+.obsidian-btn-ghost:active {
+  transform: scale(0.98);
+}
+
+@keyframes panelEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-panel-enter {
+  animation: panelEnter 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-souls-banner,
+  .animate-subtle-float,
+  .animate-panel-enter {
+    animation: none;
+  }
+}

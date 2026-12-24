@@ -1,0 +1,6 @@
+{
+  "name": "Shehab Souls",
+  "description": "A mobile-first dark-fantasy Souls-like action RPG featuring challenging multi-phase boss fights, parry and dodge-roll combat, and ergonomic touch controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

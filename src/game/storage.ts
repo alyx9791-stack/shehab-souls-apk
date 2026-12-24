@@ -1,0 +1,638 @@
+import { VALID_BOSS_IDS } from './bosses';
+import {
+  AshSpellId,
+  BossId,
+  CharacterSkinId,
+  CharmId,
+  DifficultyId,
+  KeyId,
+  LanguageCode,
+  NpcId,
+  OrientationMode,
+  PerkId,
+  QuestId,
+  QuestProgress,
+  RelicId,
+  ResourceBag,
+  SaveData,
+  ShrineId,
+  SkillNodeId,
+  StatKey,
+  STAT_META,
+  SwordSkinId,
+  TraversalAbilityId,
+} from './types';
+import { ASH_SPELLS, CHARMS, MAX_CHARM_NOTCHES, MAX_NAIL_LEVEL, SKILL_NODES } from './expansions';
+import { CHARACTER_SKINS, MAX_LEVEL, SWORD_QUESTS, SWORD_SKINS } from './progression';
+
+const STORAGE_KEY = 'shehab_souls_save_v1';
+const LEGACY_STORAGE_KEY = 'cinderfall_save_v1';
+
+const VALID_LANGUAGES: ReadonlySet<LanguageCode> = new Set([
+  'en',
+  'ar',
+  'fr',
+  'es',
+  'pt',
+  'de',
+  'it',
+  'ru',
+  'tr',
+  'zh',
+  'ja',
+  'ko',
+]);
+
+const VALID_DIFFICULTIES: ReadonlySet<DifficultyId> = new Set([
+  'pilgrim',
+  'penitent',
+  'zealot',
+  'torment',
+]);
+
+const VALID_SHRINES: ReadonlySet<ShrineId> = new Set([
+  'shrine_courtyard',
+  'shrine_crypt',
+  'shrine_frost',
+  'shrine_foundry',
+  'shrine_abyss',
+  'shrine_crown',
+]);
+
+const VALID_KEYS: ReadonlySet<KeyId> = new Set([
+  'crypt_key',
+  'rime_sigil',
+  'foundry_key',
+  'abyssal_seal',
+  'crown_key',
+]);
+
+const VALID_PERKS: ReadonlySet<PerkId> = new Set([
+  'ember_leech',
+  'iron_riposte',
+  'ash_collector',
+  'hollow_grace',
+  'blood_temper',
+  'penitent_stride',
+]);
+
+const VALID_CHAR_SKINS: ReadonlySet<CharacterSkinId> = new Set(CHARACTER_SKINS.map((s) => s.id));
+const VALID_SWORD_SKINS: ReadonlySet<SwordSkinId> = new Set(SWORD_SKINS.map((s) => s.id));
+const VALID_QUESTS: ReadonlySet<QuestId> = new Set(SWORD_QUESTS.map((q) => q.id));
+const VALID_CHARMS: ReadonlySet<CharmId> = new Set(CHARMS.map((c) => c.id));
+const VALID_SKILLS: ReadonlySet<SkillNodeId> = new Set(SKILL_NODES.map((n) => n.id));
+const VALID_SPELLS: ReadonlySet<AshSpellId> = new Set(ASH_SPELLS.map((s) => s.id));
+const VALID_ABILITIES: ReadonlySet<TraversalAbilityId> = new Set([
+  'double_jump',
+  'air_dash',
+  'ground_slam',
+]);
+const DEFAULT_NPC_PROGRESS: Record<NpcId, number> = {
+  vorr: 0,
+  mirel: 0,
+  aldric: 0,
+  elara: 0,
+};
+
+export const DEFAULT_QUEST_PROGRESS: QuestProgress = {
+  enemiesSlain: 0,
+  parries: 0,
+  ripostes: 0,
+  bossNoHeal: false,
+  bossSpeed: false,
+  bossNoHit: false,
+};
+
+export const DEFAULT_RESOURCES: ResourceBag = {
+  boneShards: 0,
+  ironShards: 0,
+  cinderRelics: 0,
+  shrineOfferings: 0,
+};
+
+export const DEFAULT_SAVE: SaveData = {
+  embers: 0,
+  totalDeaths: 0,
+  stats: {
+    vigor: 1,
+    endurance: 1,
+    strength: 1,
+    flask: 1,
+  },
+  defeatedBosses: [],
+  bestTimes: {},
+  equippedRelic: 'none',
+  unlockedRelics: [],
+  muted: false,
+  showTouchControls: 'auto',
+  orientationMode: 'auto',
+  startedWorld: false,
+  difficulty: 'penitent',
+  startingDifficulty: 'penitent',
+  difficultyLockedDown: false,
+  playTimeSec: 0,
+  currentRoomId: 'courtyard_shrine',
+  lastShrineId: 'shrine_courtyard',
+  discoveredRooms: ['courtyard_shrine'],
+  discoveredShrines: ['shrine_courtyard'],
+  collectedNodes: [],
+  brokenWalls: [],
+  openedShortcuts: [],
+  openedDoors: [],
+  unlockedKeys: [],
+  readLore: [],
+  unlockedPerks: [],
+  activePerks: [],
+  resources: { ...DEFAULT_RESOURCES },
+  guilt: null,
+  level: 1,
+  xp: 0,
+  skinTokens: 0,
+  unlockedSkins: ['ash_knight', 'anwar_abu_ras', 'adem_tichach', 'mohamed_el_muadal'],
+  equippedSkin: 'ash_knight',
+  unlockedSwordSkins: ['pilgrim_nail'],
+  equippedSwordSkin: 'pilgrim_nail',
+  openedChests: [],
+  questProgress: { ...DEFAULT_QUEST_PROGRESS },
+  claimedQuests: [],
+  nailLevel: 0,
+  charmNotches: 3,
+  unlockedCharms: [],
+  equippedCharms: [],
+  skillNodes: [],
+  skillPoints: 1,
+  unlockedAbilities: [],
+  unlockedSpells: ['vengeful_wave'],
+  npcProgress: { ...DEFAULT_NPC_PROGRESS },
+  purchasedItems: [],
+  ngPlusCycle: 0,
+  bossRushCompletedCount: 0,
+  activeChallengePreset: 'standard',
+  bloodCursed: false,
+  cleanKills: {},
+  puzzleProgress: [],
+  graphicsQuality: 'medium',
+};
+
+export function createFreshSave(
+  difficulty: DifficultyId,
+  language?: LanguageCode,
+  muted = false,
+  orientationMode: OrientationMode = 'auto'
+): SaveData {
+  return {
+    ...DEFAULT_SAVE,
+    stats: { ...DEFAULT_SAVE.stats },
+    defeatedBosses: [],
+    bestTimes: {},
+    startedWorld: true,
+    difficulty,
+    startingDifficulty: difficulty,
+    difficultyLockedDown: false,
+    playTimeSec: 0,
+    currentRoomId: 'courtyard_shrine',
+    lastShrineId: 'shrine_courtyard',
+    discoveredRooms: ['courtyard_shrine'],
+    discoveredShrines: ['shrine_courtyard'],
+    collectedNodes: [],
+    brokenWalls: [],
+    openedShortcuts: [],
+    openedDoors: [],
+    unlockedKeys: [],
+    readLore: [],
+    unlockedPerks: [],
+    activePerks: [],
+    resources: { ...DEFAULT_RESOURCES },
+    guilt: null,
+    level: 1,
+    xp: 0,
+    skinTokens: 0,
+    unlockedSkins: ['ash_knight', 'anwar_abu_ras', 'adem_tichach', 'mohamed_el_muadal'],
+    equippedSkin: 'ash_knight',
+    unlockedSwordSkins: ['pilgrim_nail'],
+    equippedSwordSkin: 'pilgrim_nail',
+    openedChests: [],
+    questProgress: { ...DEFAULT_QUEST_PROGRESS },
+    claimedQuests: [],
+    unlockedRelics: [],
+    nailLevel: 0,
+    charmNotches: 3,
+    unlockedCharms: [],
+    equippedCharms: [],
+    skillNodes: [],
+    skillPoints: 1,
+    unlockedAbilities: [],
+    unlockedSpells: ['vengeful_wave'],
+    npcProgress: { ...DEFAULT_NPC_PROGRESS },
+    purchasedItems: [],
+    ngPlusCycle: 0,
+    bossRushCompletedCount: 0,
+    activeChallengePreset: 'standard',
+    bloodCursed: false,
+    cleanKills: {},
+    puzzleProgress: [],
+    language,
+    muted,
+    orientationMode,
+  };
+}
+
+export function loadSaveData(): SaveData {
+  try {
+    let raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      raw = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    }
+    if (!raw) {
+      return {
+        ...DEFAULT_SAVE,
+        stats: { ...DEFAULT_SAVE.stats },
+        defeatedBosses: [],
+        bestTimes: {},
+        discoveredRooms: ['courtyard_shrine'],
+        discoveredShrines: ['shrine_courtyard'],
+        collectedNodes: [],
+        brokenWalls: [],
+        openedShortcuts: [],
+        openedDoors: [],
+        unlockedKeys: [],
+        readLore: [],
+        unlockedPerks: [],
+        activePerks: [],
+        resources: { ...DEFAULT_RESOURCES },
+        unlockedSkins: ['ash_knight', 'anwar_abu_ras', 'adem_tichach', 'mohamed_el_muadal'],
+        unlockedSwordSkins: ['pilgrim_nail'],
+        openedChests: [],
+        questProgress: { ...DEFAULT_QUEST_PROGRESS },
+        claimedQuests: [],
+        unlockedRelics: [],
+        npcProgress: { ...DEFAULT_NPC_PROGRESS },
+      };
+    }
+    const parsed = JSON.parse(raw) as Partial<SaveData>;
+    const stats: Record<StatKey, number> = {
+      vigor: clampInt(parsed.stats?.vigor, 1, STAT_META.vigor.maxLevel),
+      endurance: clampInt(parsed.stats?.endurance, 1, STAT_META.endurance.maxLevel),
+      strength: clampInt(parsed.stats?.strength, 1, STAT_META.strength.maxLevel),
+      flask: clampInt(parsed.stats?.flask, 1, STAT_META.flask.maxLevel),
+    };
+
+    // Safely migrate & deduplicate existing defeatedBosses across all 30 IDs
+    const defeatedBosses: BossId[] = Array.isArray(parsed.defeatedBosses)
+      ? Array.from(
+          new Set(
+            parsed.defeatedBosses.filter((b): b is BossId => VALID_BOSS_IDS.has(b as BossId))
+          )
+        )
+      : [];
+
+    // Preserve valid bestTimes across all 30 bosses
+    const bestTimes: Partial<Record<BossId, number>> = {};
+    if (parsed.bestTimes && typeof parsed.bestTimes === 'object') {
+      for (const [k, v] of Object.entries(parsed.bestTimes)) {
+        if (VALID_BOSS_IDS.has(k as BossId) && typeof v === 'number' && Number.isFinite(v) && v > 0) {
+          bestTimes[k as BossId] = v;
+        }
+      }
+    }
+
+    const validRelics: RelicId[] = ['none', 'wardens_iron', 'choirs_step', 'pyres_heart'];
+    const equippedRelic: RelicId =
+      parsed.equippedRelic && validRelics.includes(parsed.equippedRelic) ? parsed.equippedRelic : 'none';
+    const unlockedRelics: RelicId[] = Array.isArray(parsed.unlockedRelics)
+      ? Array.from(
+          new Set(
+            parsed.unlockedRelics.filter(
+              (r): r is RelicId => r !== 'none' && validRelics.includes(r as RelicId)
+            )
+          )
+        )
+      : [];
+
+    const showTouchControls =
+      parsed.showTouchControls === 'always' || parsed.showTouchControls === 'hidden'
+        ? parsed.showTouchControls
+        : 'auto';
+
+    const orientationMode: OrientationMode =
+      parsed.orientationMode === 'landscape' || parsed.orientationMode === 'portrait'
+        ? parsed.orientationMode
+        : 'auto';
+
+    const graphicsQuality: GraphicsQualityId =
+      parsed.graphicsQuality === 'low' || parsed.graphicsQuality === 'high' || parsed.graphicsQuality === 'medium'
+        ? parsed.graphicsQuality
+        : 'medium';
+
+    const language: LanguageCode | undefined =
+      parsed.language && VALID_LANGUAGES.has(parsed.language) ? parsed.language : undefined;
+
+    const difficulty: DifficultyId =
+      parsed.difficulty && VALID_DIFFICULTIES.has(parsed.difficulty) ? parsed.difficulty : 'penitent';
+    const startingDifficulty: DifficultyId =
+      parsed.startingDifficulty && VALID_DIFFICULTIES.has(parsed.startingDifficulty)
+        ? parsed.startingDifficulty
+        : difficulty;
+
+    const lastShrineId: ShrineId =
+      parsed.lastShrineId && VALID_SHRINES.has(parsed.lastShrineId)
+        ? parsed.lastShrineId
+        : 'shrine_courtyard';
+
+    const discoveredShrines: ShrineId[] = Array.isArray(parsed.discoveredShrines)
+      ? Array.from(
+          new Set([
+            'shrine_courtyard' as ShrineId,
+            ...parsed.discoveredShrines.filter((s): s is ShrineId => VALID_SHRINES.has(s as ShrineId)),
+          ])
+        )
+      : ['shrine_courtyard'];
+
+    // Derive unlocked progression keys safely from defeated guardian bosses on legacy migration
+    const derivedKeys = new Set<KeyId>(
+      Array.isArray(parsed.unlockedKeys)
+        ? parsed.unlockedKeys.filter((k): k is KeyId => VALID_KEYS.has(k as KeyId))
+        : []
+    );
+    if (defeatedBosses.includes('bellkeeper')) derivedKeys.add('crypt_key');
+    if (defeatedBosses.includes('catacomb')) derivedKeys.add('rime_sigil');
+    if (defeatedBosses.includes('wintersire')) derivedKeys.add('foundry_key');
+    if (defeatedBosses.includes('anvilemp')) derivedKeys.add('abyssal_seal');
+    if (defeatedBosses.includes('abysslord')) derivedKeys.add('crown_key');
+
+    const safeDiscoveredRooms =
+      Array.isArray(parsed.discoveredRooms) && parsed.discoveredRooms.length > 0
+        ? Array.from(new Set(parsed.discoveredRooms.filter((r): r is string => typeof r === 'string')))
+        : ['courtyard_shrine'];
+
+    // Migrate legacy Bee Catacombs door states cleanly so old saves never soft-lock
+    const migratedDoors = new Set<string>(
+      Array.isArray(parsed.openedDoors)
+        ? parsed.openedDoors.filter((d): d is string => typeof d === 'string')
+        : []
+    );
+    const visitedAnyCrypt = safeDiscoveredRooms.some((r) => r.startsWith('crypt_'));
+    if (visitedAnyCrypt || derivedKeys.has('crypt_key')) migratedDoors.add('door_bee_entrance');
+    if (safeDiscoveredRooms.includes('crypt_ossuary')) migratedDoors.add('door_bee_shrine_oss');
+    if (safeDiscoveredRooms.includes('crypt_b1')) migratedDoors.add('door_bee_oss_b1');
+    if (safeDiscoveredRooms.includes('crypt_b3')) migratedDoors.add('door_bee_mire_b3');
+    if (safeDiscoveredRooms.includes('crypt_b4')) migratedDoors.add('door_bee_mire_b4');
+    if (safeDiscoveredRooms.includes('crypt_b5') || defeatedBosses.includes('catacomb')) {
+      migratedDoors.add('door_bee_b3_b5');
+      migratedDoors.add('door_bee_b4_b5');
+    }
+    const visitedAnyFrost = safeDiscoveredRooms.some((r) => r.startsWith('frost_'));
+    const visitedAnyFoundry = safeDiscoveredRooms.some((r) => r.startsWith('foundry_'));
+    if (
+      visitedAnyFrost ||
+      visitedAnyFoundry ||
+      safeDiscoveredRooms.includes('crypt_b5') ||
+      defeatedBosses.includes('catacomb') ||
+      derivedKeys.has('rime_sigil')
+    ) {
+      migratedDoors.add('door_bee_frost');
+    }
+    if (
+      visitedAnyFrost ||
+      visitedAnyFoundry ||
+      defeatedBosses.includes('wintersire') ||
+      derivedKeys.has('foundry_key')
+    ) {
+      migratedDoors.add('door_frost_foundry_hub');
+      migratedDoors.add('door_frost_exit_foundry');
+    }
+
+    const unlockedPerks: PerkId[] = Array.isArray(parsed.unlockedPerks)
+      ? Array.from(new Set(parsed.unlockedPerks.filter((p): p is PerkId => VALID_PERKS.has(p as PerkId))))
+      : [];
+
+    const activePerks: PerkId[] = Array.isArray(parsed.activePerks)
+      ? Array.from(
+          new Set(
+            parsed.activePerks.filter(
+              (p): p is PerkId => VALID_PERKS.has(p as PerkId) && unlockedPerks.includes(p as PerkId)
+            )
+          )
+        )
+      : [];
+
+    const resources: ResourceBag = {
+      boneShards: Math.max(0, Math.floor(Number(parsed.resources?.boneShards) || 0)),
+      ironShards: Math.max(0, Math.floor(Number(parsed.resources?.ironShards) || 0)),
+      cinderRelics: Math.max(0, Math.floor(Number(parsed.resources?.cinderRelics) || 0)),
+      shrineOfferings: Math.max(0, Math.floor(Number(parsed.resources?.shrineOfferings) || 0)),
+    };
+
+    const legacyProgress = defeatedBosses.length > 0 || (Number(parsed.embers) || 0) > 0;
+
+    return {
+      embers: Math.max(0, Math.floor(Number(parsed.embers) || 0)),
+      totalDeaths: Math.max(0, Math.floor(Number(parsed.totalDeaths) || 0)),
+      stats,
+      defeatedBosses,
+      bestTimes,
+      equippedRelic,
+      unlockedRelics,
+      muted: Boolean(parsed.muted),
+      showTouchControls,
+      orientationMode,
+      language,
+      startedWorld: parsed.startedWorld !== undefined ? Boolean(parsed.startedWorld) : legacyProgress,
+      difficulty,
+      startingDifficulty,
+      difficultyLockedDown: Boolean(parsed.difficultyLockedDown),
+      playTimeSec: Math.max(0, Number(parsed.playTimeSec) || 0),
+      currentRoomId:
+        typeof parsed.currentRoomId === 'string' && parsed.currentRoomId.length > 0
+          ? parsed.currentRoomId
+          : 'courtyard_shrine',
+      lastShrineId,
+      discoveredRooms: safeDiscoveredRooms,
+      discoveredShrines,
+      collectedNodes: Array.isArray(parsed.collectedNodes)
+        ? Array.from(new Set(parsed.collectedNodes.filter((n): n is string => typeof n === 'string')))
+        : [],
+      brokenWalls: Array.isArray(parsed.brokenWalls)
+        ? Array.from(new Set(parsed.brokenWalls.filter((w): w is string => typeof w === 'string')))
+        : [],
+      openedShortcuts: Array.isArray(parsed.openedShortcuts)
+        ? Array.from(new Set(parsed.openedShortcuts.filter((s): s is string => typeof s === 'string')))
+        : [],
+      openedDoors: Array.from(migratedDoors),
+      unlockedKeys: Array.from(derivedKeys),
+      readLore: Array.isArray(parsed.readLore)
+        ? Array.from(new Set(parsed.readLore.filter((l): l is string => typeof l === 'string')))
+        : [],
+      unlockedPerks,
+      activePerks,
+      resources,
+      guilt:
+        parsed.guilt &&
+        typeof parsed.guilt.roomId === 'string' &&
+        typeof parsed.guilt.x === 'number' &&
+        typeof parsed.guilt.y === 'number' &&
+        typeof parsed.guilt.embers === 'number' &&
+        parsed.guilt.embers > 0
+          ? parsed.guilt
+          : null,
+      level: clampInt(parsed.level ?? 1, 1, MAX_LEVEL),
+      xp: Math.max(0, Math.floor(Number(parsed.xp) || 0)),
+      skinTokens: Math.max(0, Math.floor(Number(parsed.skinTokens) || 0)),
+      unlockedSkins: Array.isArray(parsed.unlockedSkins)
+        ? Array.from(
+            new Set<CharacterSkinId>([
+              'ash_knight',
+              'anwar_abu_ras',
+              'adem_tichach',
+              'mohamed_el_muadal',
+              ...parsed.unlockedSkins.filter((s): s is CharacterSkinId =>
+                VALID_CHAR_SKINS.has(s as CharacterSkinId)
+              ),
+            ])
+          )
+        : ['ash_knight', 'anwar_abu_ras', 'adem_tichach', 'mohamed_el_muadal'],
+      equippedSkin:
+        parsed.equippedSkin && VALID_CHAR_SKINS.has(parsed.equippedSkin)
+          ? parsed.equippedSkin
+          : 'ash_knight',
+      unlockedSwordSkins: Array.isArray(parsed.unlockedSwordSkins)
+        ? Array.from(
+            new Set<SwordSkinId>([
+              'pilgrim_nail',
+              ...parsed.unlockedSwordSkins.filter((s): s is SwordSkinId =>
+                VALID_SWORD_SKINS.has(s as SwordSkinId)
+              ),
+            ])
+          )
+        : ['pilgrim_nail'],
+      equippedSwordSkin:
+        parsed.equippedSwordSkin && VALID_SWORD_SKINS.has(parsed.equippedSwordSkin)
+          ? parsed.equippedSwordSkin
+          : 'pilgrim_nail',
+      openedChests: Array.isArray(parsed.openedChests)
+        ? Array.from(new Set(parsed.openedChests.filter((c): c is string => typeof c === 'string')))
+        : [],
+      questProgress: {
+        enemiesSlain: Math.max(0, Math.floor(Number(parsed.questProgress?.enemiesSlain) || 0)),
+        parries: Math.max(0, Math.floor(Number(parsed.questProgress?.parries) || 0)),
+        ripostes: Math.max(0, Math.floor(Number(parsed.questProgress?.ripostes) || 0)),
+        bossNoHeal: Boolean(parsed.questProgress?.bossNoHeal),
+        bossSpeed: Boolean(parsed.questProgress?.bossSpeed),
+        bossNoHit: Boolean(parsed.questProgress?.bossNoHit),
+      },
+      claimedQuests: Array.isArray(parsed.claimedQuests)
+        ? Array.from(
+            new Set(
+              parsed.claimedQuests.filter((q): q is QuestId => VALID_QUESTS.has(q as QuestId))
+            )
+          )
+        : [],
+      nailLevel: clampInt(parsed.nailLevel ?? 0, 0, MAX_NAIL_LEVEL),
+      charmNotches: clampInt(parsed.charmNotches ?? 3, 3, MAX_CHARM_NOTCHES),
+      unlockedCharms: Array.isArray(parsed.unlockedCharms)
+        ? Array.from(new Set(parsed.unlockedCharms.filter((c): c is CharmId => VALID_CHARMS.has(c as CharmId))))
+        : [],
+      equippedCharms: Array.isArray(parsed.equippedCharms)
+        ? Array.from(
+            new Set(
+              parsed.equippedCharms.filter(
+                (c): c is CharmId =>
+                  VALID_CHARMS.has(c as CharmId) &&
+                  (Array.isArray(parsed.unlockedCharms) ? parsed.unlockedCharms.includes(c as CharmId) : false)
+              )
+            )
+          )
+        : [],
+      skillNodes: Array.isArray(parsed.skillNodes)
+        ? Array.from(new Set(parsed.skillNodes.filter((n): n is SkillNodeId => VALID_SKILLS.has(n as SkillNodeId))))
+        : [],
+      skillPoints:
+        parsed.skillPoints !== undefined
+          ? Math.max(0, Math.floor(Number(parsed.skillPoints) || 0))
+          : Math.max(1, clampInt(parsed.level ?? 1, 1, MAX_LEVEL)),
+      unlockedAbilities: Array.isArray(parsed.unlockedAbilities)
+        ? Array.from(
+            new Set(
+              parsed.unlockedAbilities.filter((a): a is TraversalAbilityId =>
+                VALID_ABILITIES.has(a as TraversalAbilityId)
+              )
+            )
+          )
+        : [],
+      unlockedSpells: Array.isArray(parsed.unlockedSpells)
+        ? Array.from(
+            new Set<AshSpellId>([
+              'vengeful_wave',
+              ...parsed.unlockedSpells.filter((s): s is AshSpellId => VALID_SPELLS.has(s as AshSpellId)),
+            ])
+          )
+        : ['vengeful_wave'],
+      npcProgress: {
+        vorr: Math.max(0, Math.floor(Number(parsed.npcProgress?.vorr) || 0)),
+        mirel: Math.max(0, Math.floor(Number(parsed.npcProgress?.mirel) || 0)),
+        aldric: Math.max(0, Math.floor(Number(parsed.npcProgress?.aldric) || 0)),
+        elara: Math.max(0, Math.floor(Number(parsed.npcProgress?.elara) || 0)),
+      },
+      purchasedItems: Array.isArray(parsed.purchasedItems)
+        ? Array.from(new Set(parsed.purchasedItems.filter((i): i is string => typeof i === 'string')))
+        : [],
+      ngPlusCycle: Math.max(0, Math.floor(Number(parsed.ngPlusCycle) || 0)),
+      bossRushBestSec:
+        typeof parsed.bossRushBestSec === 'number' && Number.isFinite(parsed.bossRushBestSec) && parsed.bossRushBestSec > 0
+          ? parsed.bossRushBestSec
+          : undefined,
+      bossRushCompletedCount: Math.max(0, Math.floor(Number(parsed.bossRushCompletedCount) || 0)),
+      activeChallengePreset:
+        parsed.activeChallengePreset === 'mortal' ||
+        parsed.activeChallengePreset === 'ascetic' ||
+        parsed.activeChallengePreset === 'speedrun'
+          ? parsed.activeChallengePreset
+          : 'standard',
+      bloodCursed: Boolean(parsed.bloodCursed),
+      cleanKills: typeof parsed.cleanKills === 'object' && parsed.cleanKills !== null ? parsed.cleanKills : {},
+      puzzleProgress: Array.isArray(parsed.puzzleProgress)
+        ? Array.from(new Set(parsed.puzzleProgress.filter((p): p is string => typeof p === 'string')))
+        : [],
+      graphicsQuality,
+    };
+  } catch {
+    return {
+      ...DEFAULT_SAVE,
+      stats: { ...DEFAULT_SAVE.stats },
+      defeatedBosses: [],
+      bestTimes: {},
+      discoveredRooms: ['courtyard_shrine'],
+      discoveredShrines: ['shrine_courtyard'],
+      collectedNodes: [],
+      brokenWalls: [],
+      openedShortcuts: [],
+      openedDoors: [],
+      unlockedKeys: [],
+      readLore: [],
+      unlockedPerks: [],
+      activePerks: [],
+      resources: { ...DEFAULT_RESOURCES },
+      unlockedSkins: ['ash_knight', 'anwar_abu_ras', 'adem_tichach', 'mohamed_el_muadal'],
+      unlockedSwordSkins: ['pilgrim_nail'],
+      openedChests: [],
+      questProgress: { ...DEFAULT_QUEST_PROGRESS },
+      claimedQuests: [],
+      unlockedRelics: [],
+      npcProgress: { ...DEFAULT_NPC_PROGRESS },
+    };
+  }
+}
+
+export function persistSaveData(data: SaveData): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota or private-mode errors gracefully
+  }
+}
+
+function clampInt(val: unknown, min: number, max: number): number {
+  const n = Math.floor(Number(val));
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(max, n));
+}

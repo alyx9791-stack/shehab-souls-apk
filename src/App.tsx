@@ -1,0 +1,2604 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  BookOpen,
+  Compass,
+  Flame,
+  Globe,
+  Maximize2,
+  Minimize2,
+  Play,
+  RectangleHorizontal,
+  RectangleVertical,
+  RotateCcw,
+  RotateCw,
+  Shield,
+  Sparkles,
+  Swords,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { BossHud } from './components/BossHud';
+import { BossRushModal, BossRushVictoryModal, NgPlusModal } from './components/BossRushModal';
+import { LoadoutModal } from './components/BuildLoadoutPanels';
+import { DifficultyModal } from './components/DifficultyModal';
+import { LanguageSwitcherModal } from './components/LanguageSwitcher';
+import { NpcDialogueModal } from './components/NpcDialogueModal';
+import { OwnerAdminModal, OwnerPasscodeModal } from './components/OwnerAdminModals';
+import { ShrineView } from './components/ShrineView';
+import { TitleCanvas } from './components/TitleCanvas';
+import { TouchControls } from './components/TouchControls';
+import { WardrobeModal } from './components/WardrobePanel';
+import { WorldMapModal } from './components/WorldMapModal';
+import { soundEngine } from './game/audio';
+import { getDifficultyConfig, isDifficultyLower } from './game/difficulty';
+import { SoulsEngine } from './game/engine';
+import {
+  ASH_SPELLS,
+  canEquipCharm,
+  canUnlockSkillNode,
+  CHARMS,
+  getNpcQuestStatus,
+  MAX_CHARM_NOTCHES,
+  MAX_NAIL_LEVEL,
+  MERCHANT_WARES,
+  NAIL_FORGE_STEPS,
+  SKILL_NODES,
+} from './game/expansions';
+import {
+  loadOwnerAdminState,
+  OWNER_WATERMARK,
+  OwnerAdminState,
+  persistOwnerAdminState,
+} from './game/ownerAdmin';
+import {
+  CHARACTER_SKINS,
+  computeLevelGain,
+  isCharacterSkinUnlockable,
+  isHeadbuttOnlySkin,
+  isNoSwordSkin,
+  isQuestReadyToClaim,
+  MAX_LEVEL,
+  SWORD_QUESTS,
+  SWORD_SKINS,
+} from './game/progression';
+import { createFreshSave, loadSaveData, persistSaveData } from './game/storage';
+import {
+  getActualOrientation,
+  isFullscreenActive,
+  subscribeFullscreenChange,
+  toggleFullscreen,
+  tryLockOrientation,
+} from './game/viewport';
+import {
+  BossId,
+  BossTierId,
+  canAffordUpgrade,
+  CharacterSkinId,
+  CharmId,
+  DifficultyId,
+  GameScreen,
+  getUpgradeRequirement,
+  GuiltEffigy,
+  HudSnapshot,
+  LanguageCode,
+  LoreNoteDef,
+  NpcId,
+  OrientationMode,
+  PerkId,
+  PERKS,
+  QuestId,
+  RELICS,
+  RelicId,
+  SaveData,
+  ShrineId,
+  SkillNodeId,
+  StatKey,
+  SwordSkinId,
+} from './game/types';
+import { getRoomById, getShrineById, getWorldCompletionPct, SHRINES, WORLD_ROOMS } from './game/world';
+import {
+  detectBrowserLanguage,
+  formatStr,
+  getBossLocalized,
+  getDifficultyText,
+  getExpansionStrings,
+  getKeyLabel,
+  getLanguageMeta,
+  getOrientationLabel,
+  getProgressionStrings,
+  getTierName,
+  getUiStrings,
+  getViewportStrings,
+  getWorldStrings,
+} from './i18n';
+
+function formatTime(sec: number): string {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+export default function App() {
+  const [save, setSave] = useState<SaveData>(() => {
+    const loaded = loadSaveData();
+    if (!loaded.language) {
+      loaded.language = detectBrowserLanguage();
+      persistSaveData(loaded);
+    }
+    soundEngine.setMuted(loaded.muted);
+    return loaded;
+  });
+
+  const lang: LanguageCode = save.language ?? 'en';
+  const langMeta = getLanguageMeta(lang);
+  const t = getUiStrings(lang);
+  const w = getWorldStrings(lang);
+  const v = getViewportStrings(lang);
+  const p = getProgressionStrings(lang);
+  const e = getExpansionStrings(lang);
+  const orientationMode: OrientationMode = save.orientationMode ?? 'auto';
+
+  const [screen, setScreen] = useState<GameScreen>('TITLE');
+  const [activeShrineId, setActiveShrineId] = useState<ShrineId>(save.lastShrineId);
+  const [activeLore, setActiveLore] = useState<LoreNoteDef | null>(null);
+  const [activeNpcId, setActiveNpcId] = useState<NpcId | null>(null);
+  const [lastGuiltDrop, setLastGuiltDrop] = useState<GuiltEffigy | null>(null);
+  const [shadeLostOnLastDeath, setShadeLostOnLastDeath] = useState<boolean>(false);
+  const [defeatContext, setDefeatContext] = useState<{
+    wasBossFight: boolean;
+    roomId: string;
+    bossId: BossId;
+  } | null>(null);
+  const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const [isTouchDevice, setIsTouchDevice] = useState<boolean>(false);
+  const [langModalOpen, setLangModalOpen] = useState<boolean>(false);
+  const [wardrobeOpen, setWardrobeOpen] = useState<boolean>(false);
+  const [loadoutOpen, setLoadoutOpen] = useState<boolean>(false);
+  const [bossRushModalOpen, setBossRushModalOpen] = useState<boolean>(false);
+  const [ngPlusModalOpen, setNgPlusModalOpen] = useState<boolean>(false);
+  const [rushVictoryInfo, setRushVictoryInfo] = useState<{
+    elapsedSec: number;
+    mode: 'full' | 'tier';
+    tier?: BossTierId;
+    ashReward: number;
+    xpReward: number;
+  } | null>(null);
+  const [diffModalMode, setDiffModalMode] = useState<'new_game' | 'change' | null>(null);
+  const [confirmOverwrite, setConfirmOverwrite] = useState<boolean>(false);
+  const [mapOpenFrom, setMapOpenFrom] = useState<'FIGHTING' | 'PAUSED' | 'SHRINE' | null>(null);
+  const [actualOrientation, setActualOrientation] = useState<'landscape' | 'portrait'>(() =>
+    getActualOrientation()
+  );
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isFullscreenActive());
+  const [rotateHintDismissed, setRotateHintDismissed] = useState<boolean>(false);
+  const [viewportToast, setViewportToast] = useState<string | null>(null);
+  const [adminState, setAdminState] = useState<OwnerAdminState>(() => loadOwnerAdminState());
+  const [passcodeModalOpen, setPasscodeModalOpen] = useState<boolean>(false);
+  const [adminModalOpen, setAdminModalOpen] = useState<boolean>(false);
+
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<SoulsEngine | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const watermarkTapsRef = useRef<number[]>([]);
+  const keysRef = useRef<Set<string>>(new Set());
+  const saveRef = useRef<SaveData>(save);
+  saveRef.current = save;
+  const langRef = useRef<LanguageCode>(lang);
+  langRef.current = lang;
+  const adminStateRef = useRef<OwnerAdminState>(adminState);
+  adminStateRef.current = adminState;
+
+  useEffect(() => {
+    document.documentElement.lang = langMeta.code;
+    document.documentElement.dir = langMeta.dir;
+    document.title = `${t.gameTitle} — Action Platformer RPG`;
+  }, [langMeta, t.gameTitle]);
+
+  const updateSave = useCallback((updater: (prev: SaveData) => SaveData) => {
+    setSave((prev) => {
+      const next = updater(prev);
+      persistSaveData(next);
+      engineRef.current?.updateSave(next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const syncViewport = () => {
+      const coarse = window.matchMedia?.('(pointer: coarse)').matches;
+      setIsTouchDevice(Boolean(coarse || navigator.maxTouchPoints > 0 || window.innerWidth < 860));
+      setActualOrientation(getActualOrientation());
+      engineRef.current?.resize();
+    };
+    syncViewport();
+    const unsubFs = subscribeFullscreenChange((active) => {
+      setIsFullscreen(active);
+      requestAnimationFrame(() => engineRef.current?.resize());
+    });
+    window.addEventListener('resize', syncViewport);
+    window.addEventListener('orientationchange', syncViewport);
+    window.visualViewport?.addEventListener('resize', syncViewport);
+    return () => {
+      unsubFs();
+      window.removeEventListener('resize', syncViewport);
+      window.removeEventListener('orientationchange', syncViewport);
+      window.visualViewport?.removeEventListener('resize', syncViewport);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  // Apply persisted orientation lock on mount / mode change where browser allows it
+  useEffect(() => {
+    void tryLockOrientation(orientationMode);
+    const raf = requestAnimationFrame(() => engineRef.current?.resize());
+    const timer = window.setTimeout(() => engineRef.current?.resize(), 180);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [orientationMode, actualOrientation]);
+
+  const touchActive =
+    save.showTouchControls === 'always' || (save.showTouchControls === 'auto' && isTouchDevice);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || engineRef.current) return;
+
+    const engine = new SoulsEngine(canvas, saveRef.current, {
+      onHudUpdate: (snapshot) => setHud(snapshot),
+      onFightEnd: (result, stats) => {
+        keysRef.current.clear();
+        if (result === 'victory') {
+          setDefeatContext(null);
+          setScreen('VICTORY');
+        } else {
+          setDefeatContext({
+            wasBossFight: Boolean(stats.wasBossFight),
+            roomId: stats.roomId ?? saveRef.current.currentRoomId,
+            bossId: stats.bossId,
+          });
+          setScreen('DEFEAT');
+        }
+      },
+      onRoomEnter: (roomId, newlyDiscovered) => {
+        updateSave((prev) => ({
+          ...prev,
+          startedWorld: true,
+          currentRoomId: roomId,
+          discoveredRooms:
+            newlyDiscovered && !prev.discoveredRooms.includes(roomId)
+              ? [...prev.discoveredRooms, roomId]
+              : prev.discoveredRooms,
+        }));
+      },
+      onWallBroken: (wallId) => {
+        updateSave((prev) =>
+          prev.brokenWalls.includes(wallId)
+            ? prev
+            : { ...prev, brokenWalls: [...prev.brokenWalls, wallId] }
+        );
+      },
+      onShortcutOpened: (shortcutId) => {
+        updateSave((prev) =>
+          prev.openedShortcuts.includes(shortcutId)
+            ? prev
+            : { ...prev, openedShortcuts: [...prev.openedShortcuts, shortcutId] }
+        );
+      },
+      onDoorOpened: (doorId) => {
+        updateSave((prev) => {
+          const cur = prev.openedDoors ?? [];
+          return cur.includes(doorId) ? prev : { ...prev, openedDoors: [...cur, doorId] };
+        });
+      },
+      onCollectResource: (kind, amount, nodeId) => {
+        updateSave((prev) => {
+          const collectedNodes =
+            nodeId && !prev.collectedNodes.includes(nodeId)
+              ? [...prev.collectedNodes, nodeId]
+              : prev.collectedNodes;
+          if (kind === 'ash_cache') {
+            return { ...prev, embers: prev.embers + amount, collectedNodes };
+          }
+          return {
+            ...prev,
+            collectedNodes,
+            resources: {
+              ...prev.resources,
+              [kind]: prev.resources[kind] + amount,
+            },
+          };
+        });
+      },
+      onOpenShrine: (shrineId, newlyLit) => {
+        setActiveShrineId(shrineId);
+        updateSave((prev) => ({
+          ...prev,
+          lastShrineId: shrineId,
+          discoveredShrines:
+            newlyLit && !prev.discoveredShrines.includes(shrineId)
+              ? [...prev.discoveredShrines, shrineId]
+              : prev.discoveredShrines,
+        }));
+        engineRef.current?.setPaused(true);
+        setScreen('SHRINE');
+      },
+      onOpenLore: (note) => {
+        setActiveLore(note);
+        updateSave((prev) =>
+          prev.readLore.includes(note.id)
+            ? prev
+            : { ...prev, readLore: [...prev.readLore, note.id] }
+        );
+        engineRef.current?.setPaused(true);
+        setScreen('LORE');
+      },
+      onGuiltReclaimed: (embers, xp) => {
+        updateSave((prev) => {
+          const gained = computeLevelGain(prev.level, prev.xp, xp);
+          return {
+            ...prev,
+            embers: prev.embers + embers,
+            level: gained.level,
+            xp: gained.xp,
+            skillPoints: prev.skillPoints + gained.levelsGained,
+            guilt: null,
+          };
+        });
+      },
+      onNpcInteract: (npcId) => {
+        soundEngine.playNpcSpeak();
+        setActiveNpcId(npcId);
+        engineRef.current?.setPaused(true);
+        setScreen('NPC');
+      },
+      onCollectCharm: (charmId, pickupId) => {
+        updateSave((prev) => ({
+          ...prev,
+          collectedNodes: prev.collectedNodes.includes(pickupId)
+            ? prev.collectedNodes
+            : [...prev.collectedNodes, pickupId],
+          unlockedCharms: prev.unlockedCharms.includes(charmId)
+            ? prev.unlockedCharms
+            : [...prev.unlockedCharms, charmId],
+        }));
+      },
+      onCollectNotch: (amount, pickupId) => {
+        updateSave((prev) => {
+          if (prev.collectedNodes.includes(pickupId)) return prev;
+          return {
+            ...prev,
+            collectedNodes: [...prev.collectedNodes, pickupId],
+            charmNotches: Math.min(MAX_CHARM_NOTCHES, prev.charmNotches + amount),
+          };
+        });
+      },
+      onBossRushComplete: (elapsedSec, mode, tier) => {
+        const ashReward = mode === 'full' ? 2400 : 480;
+        const xpReward = mode === 'full' ? 1600 : 320;
+        updateSave((prev) => {
+          const gained = computeLevelGain(prev.level, prev.xp, xpReward);
+          const nextBest =
+            mode === 'full'
+              ? prev.bossRushBestSec === undefined || elapsedSec < prev.bossRushBestSec
+                ? elapsedSec
+                : prev.bossRushBestSec
+              : prev.bossRushBestSec;
+          return {
+            ...prev,
+            embers: prev.embers + ashReward,
+            skinTokens: prev.skinTokens + (mode === 'full' ? 2 : 0),
+            level: gained.level,
+            xp: gained.xp,
+            skillPoints: prev.skillPoints + gained.levelsGained,
+            bossRushBestSec: nextBest,
+            bossRushCompletedCount: prev.bossRushCompletedCount + 1,
+          };
+        });
+        setRushVictoryInfo({ elapsedSec, mode, tier, ashReward, xpReward });
+        setScreen('BOSS_RUSH_VICTORY');
+      },
+      onBossDefeated: (bossId, stats) => {
+        updateSave((prev) => {
+          const nextDefeated = prev.defeatedBosses.includes(bossId)
+            ? prev.defeatedBosses
+            : [...prev.defeatedBosses, bossId];
+          const prevBest = prev.bestTimes[bossId];
+          const nextBestTimes =
+            prevBest === undefined || stats.elapsedSec < prevBest
+              ? { ...prev.bestTimes, [bossId]: stats.elapsedSec }
+              : prev.bestTimes;
+          const nextKeys =
+            stats.grantedKey && !prev.unlockedKeys.includes(stats.grantedKey)
+              ? [...prev.unlockedKeys, stats.grantedKey]
+              : prev.unlockedKeys;
+          const nextResources = stats.bonusResource
+            ? {
+                ...prev.resources,
+                [stats.bonusResource.kind]:
+                  prev.resources[stats.bonusResource.kind] + stats.bonusResource.amount,
+              }
+            : prev.resources;
+          const autoRelic =
+            prev.equippedRelic === 'none' && stats.relicId ? stats.relicId : prev.equippedRelic;
+          return {
+            ...prev,
+            embers: prev.embers + stats.rewardEmbers,
+            defeatedBosses: nextDefeated,
+            bestTimes: nextBestTimes,
+            equippedRelic: autoRelic,
+            unlockedKeys: nextKeys,
+            resources: nextResources,
+            questProgress: {
+              ...prev.questProgress,
+              bossNoHeal: prev.questProgress.bossNoHeal || Boolean(stats.noHeal),
+              bossNoHit: prev.questProgress.bossNoHit || Boolean(stats.noHit),
+              bossSpeed: prev.questProgress.bossSpeed || Boolean(stats.speedClear),
+            },
+          };
+        });
+        if (stats.grantedKey) {
+          engineRef.current?.pushExternalToast('key', 1, getKeyLabel(langRef.current, stats.grantedKey));
+        }
+      },
+      onOpenChest: (chest) => {
+        // Note: XP is granted by engine.grantXp(chest.loot.xp) right before this callback.
+        updateSave((prev) => {
+          if (prev.openedChests.includes(chest.id)) return prev;
+          const nextResources = chest.loot.resource
+            ? {
+                ...prev.resources,
+                [chest.loot.resource.kind]:
+                  prev.resources[chest.loot.resource.kind] + chest.loot.resource.amount,
+              }
+            : prev.resources;
+          return {
+            ...prev,
+            embers: prev.embers + (chest.loot.ash ?? 0),
+            skinTokens: prev.skinTokens + (chest.loot.skinToken ?? 0),
+            resources: nextResources,
+            openedChests: [...prev.openedChests, chest.id],
+          };
+        });
+      },
+      onXpGain: (amount) => {
+        updateSave((prev) => {
+          const gained = computeLevelGain(prev.level, prev.xp, amount);
+          return {
+            ...prev,
+            level: gained.level,
+            xp: gained.xp,
+            skillPoints: prev.skillPoints + gained.levelsGained,
+          };
+        });
+      },
+      onEnemySlain: () => {
+        updateSave((prev) => ({
+          ...prev,
+          questProgress: {
+            ...prev.questProgress,
+            enemiesSlain: prev.questProgress.enemiesSlain + 1,
+          },
+        }));
+      },
+      onParrySuccess: () => {
+        updateSave((prev) => ({
+          ...prev,
+          questProgress: {
+            ...prev.questProgress,
+            parries: prev.questProgress.parries + 1,
+          },
+        }));
+      },
+      onRiposteSuccess: () => {
+        updateSave((prev) => ({
+          ...prev,
+          questProgress: {
+            ...prev.questProgress,
+            ripostes: prev.questProgress.ripostes + 1,
+          },
+        }));
+      },
+      onPlayerDefeat: (droppedGuilt) => {
+        setLastGuiltDrop(droppedGuilt);
+        setShadeLostOnLastDeath(Boolean(saveRef.current.guilt));
+        updateSave((prev) => ({
+          ...prev,
+          totalDeaths: prev.totalDeaths + 1,
+          embers: droppedGuilt ? Math.max(0, prev.embers - droppedGuilt.embers) : prev.embers,
+          xp: droppedGuilt ? Math.max(0, prev.xp - (droppedGuilt.xp ?? 0)) : prev.xp,
+          guilt: droppedGuilt ?? (prev.guilt ? null : null),
+        }));
+      },
+      onPlayTimeTick: (deltaSec) => {
+        updateSave((prev) => ({ ...prev, playTimeSec: prev.playTimeSec + deltaSec }));
+      },
+    });
+    engineRef.current = engine;
+    engine.setAdminCheats({
+      godMode: adminStateRef.current.godMode,
+      oneHitKill: adminStateRef.current.oneHitKill,
+    });
+
+    const handleResize = () => engine.resize();
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+    window.visualViewport?.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+      window.visualViewport?.removeEventListener('resize', handleResize);
+      engine.stop();
+      engineRef.current = null;
+    };
+  }, [updateSave]);
+
+  const openMap = useCallback((from: 'FIGHTING' | 'PAUSED' | 'SHRINE') => {
+    soundEngine.unlock();
+    soundEngine.playUiTick();
+    if (from === 'FIGHTING') {
+      engineRef.current?.setPaused(true);
+    }
+    setMapOpenFrom(from);
+  }, []);
+
+  const closeMap = useCallback(() => {
+    soundEngine.playUiTick();
+    const from = mapOpenFrom;
+    setMapOpenFrom(null);
+    if (from === 'FIGHTING') {
+      engineRef.current?.setPaused(false);
+    }
+  }, [mapOpenFrom]);
+
+  // Sync combat cheats whenever Owner Admin flags change
+  useEffect(() => {
+    engineRef.current?.setAdminCheats({
+      godMode: adminState.godMode,
+      oneHitKill: adminState.oneHitKill,
+    });
+  }, [adminState.godMode, adminState.oneHitKill]);
+
+  // Guarantee no held keyboard/touch inputs leak across screen transitions or Defeat modal
+  useEffect(() => {
+    if (
+      screen !== 'FIGHTING' ||
+      mapOpenFrom ||
+      diffModalMode ||
+      langModalOpen ||
+      wardrobeOpen ||
+      loadoutOpen ||
+      bossRushModalOpen ||
+      ngPlusModalOpen ||
+      passcodeModalOpen ||
+      adminModalOpen
+    ) {
+      keysRef.current.clear();
+      engineRef.current?.clearAllInputs();
+    }
+  }, [
+    screen,
+    mapOpenFrom,
+    diffModalMode,
+    langModalOpen,
+    wardrobeOpen,
+    loadoutOpen,
+    bossRushModalOpen,
+    ngPlusModalOpen,
+    passcodeModalOpen,
+    adminModalOpen,
+  ]);
+
+  // Defensive React-side safety net: if HUD ever reports HP === 0 for >2.6s while still on FIGHTING, force DEFEAT modal
+  useEffect(() => {
+    if (screen !== 'FIGHTING' || !hud || hud.hp > 0) return;
+    const backupTimer = window.setTimeout(() => {
+      keysRef.current.clear();
+      engineRef.current?.clearAllInputs();
+      setDefeatContext((prev) =>
+        prev ?? {
+          wasBossFight: Boolean(hud.bossActive),
+          roomId: hud.roomId,
+          bossId: hud.bossId,
+        }
+      );
+      setScreen('DEFEAT');
+    }, 2600);
+    return () => window.clearTimeout(backupTimer);
+  }, [screen, hud?.hp, hud?.bossActive, hud?.roomId, hud?.bossId]);
+
+  useEffect(() => {
+    if (
+      screen !== 'FIGHTING' ||
+      mapOpenFrom ||
+      diffModalMode ||
+      langModalOpen ||
+      wardrobeOpen ||
+      loadoutOpen ||
+      bossRushModalOpen ||
+      ngPlusModalOpen ||
+      passcodeModalOpen ||
+      adminModalOpen
+    )
+      return;
+
+    const pushMove = () => {
+      const k = keysRef.current;
+      let mx = 0;
+      let my = 0;
+      if (k.has('KeyA') || k.has('ArrowLeft')) mx -= 1;
+      if (k.has('KeyD') || k.has('ArrowRight')) mx += 1;
+      if (k.has('KeyW') || k.has('ArrowUp')) my -= 1;
+      if (k.has('KeyS') || k.has('ArrowDown')) my += 1;
+      engineRef.current?.setInput({
+        moveX: mx,
+        moveY: my,
+        guardHeld: k.has('KeyG') || k.has('ShiftRight'),
+        jumpHeld: k.has('KeyW') || k.has('Space') || k.has('ArrowUp'),
+        crawlHeld: k.has('KeyC') || k.has('ControlLeft') || k.has('ControlRight'),
+      });
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+        e.preventDefault();
+      }
+      if (e.repeat) return;
+      soundEngine.unlock();
+      keysRef.current.add(e.code);
+
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        setScreen('PAUSED');
+        engineRef.current?.setPaused(true);
+        return;
+      }
+      if (e.code === 'KeyM' || e.code === 'Tab') {
+        e.preventDefault();
+        openMap('FIGHTING');
+        return;
+      }
+
+      pushMove();
+
+      if (e.code === 'Space' || e.code === 'KeyW' || e.code === 'ArrowUp') {
+        engineRef.current?.triggerAction('jump');
+      } else if (e.code === 'ShiftLeft' || e.code === 'KeyK') {
+        engineRef.current?.triggerAction('roll');
+      } else if (e.code === 'KeyC' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
+        engineRef.current?.triggerAction('slide');
+      } else if (e.code === 'KeyB') {
+        engineRef.current?.triggerAction('slam');
+      } else if (e.code === 'Digit1' || e.code === 'KeyZ') {
+        engineRef.current?.triggerAction('spell_wave');
+      } else if (e.code === 'Digit2' || e.code === 'KeyX') {
+        engineRef.current?.triggerAction('spell_burst');
+      } else if (e.code === 'Digit3' || e.code === 'KeyV') {
+        engineRef.current?.triggerAction('spell_mend');
+      } else if (e.code === 'KeyJ') {
+        engineRef.current?.triggerAction('attack');
+      } else if (e.code === 'KeyH') {
+        engineRef.current?.triggerAction('heavy');
+      } else if (e.code === 'KeyF' || e.code === 'KeyL') {
+        engineRef.current?.triggerAction('parry');
+      } else if (e.code === 'KeyQ' || e.code === 'KeyR') {
+        engineRef.current?.triggerAction('heal');
+      } else if (e.code === 'KeyE') {
+        engineRef.current?.triggerAction('interact');
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysRef.current.delete(e.code);
+      pushMove();
+    };
+
+    const onBlur = () => {
+      keysRef.current.clear();
+      engineRef.current?.setInput({
+        moveX: 0,
+        moveY: 0,
+        guardHeld: false,
+        jumpHeld: false,
+        crawlHeld: false,
+      });
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+      keysRef.current.clear();
+    };
+  }, [
+    screen,
+    mapOpenFrom,
+    diffModalMode,
+    langModalOpen,
+    wardrobeOpen,
+    loadoutOpen,
+    bossRushModalOpen,
+    ngPlusModalOpen,
+    passcodeModalOpen,
+    adminModalOpen,
+    openMap,
+  ]);
+
+  const enterWorld = useCallback(
+    (targetSave: SaveData, roomId?: string, restoreVitals = false) => {
+      soundEngine.unlock();
+      soundEngine.playUiTick();
+      keysRef.current.clear();
+      setDefeatContext(null);
+      setScreen('FIGHTING');
+      requestAnimationFrame(() => {
+        engineRef.current?.resize();
+        engineRef.current?.startWorld(targetSave, roomId, restoreVitals);
+      });
+    },
+    []
+  );
+
+  const handleContinueWorld = useCallback(() => {
+    enterWorld(saveRef.current, saveRef.current.currentRoomId, false);
+  }, [enterWorld]);
+
+  const handleNewGameClick = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playUiTick();
+    if (saveRef.current.startedWorld || saveRef.current.defeatedBosses.length > 0) {
+      setConfirmOverwrite(true);
+    } else {
+      setDiffModalMode('new_game');
+    }
+  }, []);
+
+  const handleConfirmDifficulty = useCallback(
+    (chosen: DifficultyId) => {
+      soundEngine.unlock();
+      soundEngine.playUiTick();
+      if (diffModalMode === 'new_game') {
+        const fresh = createFreshSave(
+          chosen,
+          saveRef.current.language,
+          saveRef.current.muted,
+          saveRef.current.orientationMode ?? 'auto'
+        );
+        persistSaveData(fresh);
+        setSave(fresh);
+        saveRef.current = fresh;
+        setActiveShrineId(fresh.lastShrineId);
+        setLastGuiltDrop(null);
+        setDiffModalMode(null);
+        enterWorld(fresh, fresh.currentRoomId, true);
+      } else if (diffModalMode === 'change') {
+        updateSave((prev) => ({
+          ...prev,
+          difficulty: chosen,
+          difficultyLockedDown:
+            prev.difficultyLockedDown || isDifficultyLower(chosen, prev.startingDifficulty),
+        }));
+        setDiffModalMode(null);
+      }
+    },
+    [diffModalMode, enterWorld, updateSave]
+  );
+
+  const handleRespawnAtShrine = useCallback(
+    (shrineId?: ShrineId) => {
+      const target = shrineId ?? saveRef.current.lastShrineId;
+      soundEngine.unlock();
+      soundEngine.playShrineRest();
+      keysRef.current.clear();
+      const shrineInfo = getShrineById(target);
+      const nextSave: SaveData = {
+        ...saveRef.current,
+        currentRoomId: shrineInfo.roomId,
+        lastShrineId: target,
+      };
+      persistSaveData(nextSave);
+      setSave(nextSave);
+      saveRef.current = nextSave;
+      setActiveShrineId(target);
+      setLastGuiltDrop(null);
+      setDefeatContext(null);
+      setMapOpenFrom(null);
+      setScreen('FIGHTING');
+      requestAnimationFrame(() => {
+        engineRef.current?.resize();
+        engineRef.current?.restoreAtShrine(nextSave, target);
+      });
+    },
+    []
+  );
+
+  const handleRetryBossArena = useCallback(() => {
+    const targetRoomId = defeatContext?.roomId ?? hud?.roomId ?? saveRef.current.currentRoomId;
+    soundEngine.unlock();
+    soundEngine.playUiTick();
+    keysRef.current.clear();
+    setDefeatContext(null);
+    setMapOpenFrom(null);
+    setScreen('FIGHTING');
+    requestAnimationFrame(() => {
+      engineRef.current?.resize();
+      engineRef.current?.retryBossArena(saveRef.current, targetRoomId);
+    });
+  }, [defeatContext, hud?.roomId]);
+
+  const handleResumeFromShrine = useCallback(() => {
+    soundEngine.playUiTick();
+    setScreen('FIGHTING');
+    engineRef.current?.setPaused(false);
+    engineRef.current?.restoreAtShrine(saveRef.current, activeShrineId);
+  }, [activeShrineId]);
+
+  const handleCloseLore = useCallback(() => {
+    soundEngine.playUiTick();
+    setActiveLore(null);
+    setScreen('FIGHTING');
+    engineRef.current?.setPaused(false);
+  }, []);
+
+  const resumeFight = useCallback(() => {
+    soundEngine.playUiTick();
+    engineRef.current?.setPaused(false);
+    setScreen('FIGHTING');
+  }, []);
+
+  const handleQuitToTitle = useCallback(() => {
+    soundEngine.playUiTick();
+    keysRef.current.clear();
+    engineRef.current?.stop();
+    setDefeatContext(null);
+    setMapOpenFrom(null);
+    setScreen('TITLE');
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    soundEngine.unlock();
+    updateSave((prev) => {
+      const nextMuted = !prev.muted;
+      soundEngine.setMuted(nextMuted);
+      return { ...prev, muted: nextMuted };
+    });
+  }, [updateSave]);
+
+  const toggleTouchControls = useCallback(() => {
+    updateSave((prev) => {
+      const currentlyOn =
+        prev.showTouchControls === 'always' || (prev.showTouchControls === 'auto' && isTouchDevice);
+      return { ...prev, showTouchControls: currentlyOn ? 'hidden' : 'always' };
+    });
+  }, [isTouchDevice, updateSave]);
+
+  const showViewportToast = useCallback((msg: string) => {
+    setViewportToast(msg);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setViewportToast(null), 4200);
+  }, []);
+
+  const handleSetOrientation = useCallback(
+    async (mode: OrientationMode) => {
+      soundEngine.unlock();
+      soundEngine.playUiTick();
+      setRotateHintDismissed(false);
+      updateSave((prev) => ({ ...prev, orientationMode: mode }));
+      await tryLockOrientation(mode);
+      requestAnimationFrame(() => engineRef.current?.resize());
+      window.setTimeout(() => engineRef.current?.resize(), 200);
+    },
+    [updateSave]
+  );
+
+  const handleCycleOrientation = useCallback(() => {
+    const current = saveRef.current.orientationMode ?? 'auto';
+    const next: OrientationMode =
+      current === 'auto' ? 'landscape' : current === 'landscape' ? 'portrait' : 'auto';
+    void handleSetOrientation(next);
+  }, [handleSetOrientation]);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    soundEngine.unlock();
+    soundEngine.playUiTick();
+    const res = await toggleFullscreen(viewportRef.current);
+    if (res === 'blocked') {
+      showViewportToast(getViewportStrings(langRef.current).fullscreenBlocked);
+    } else {
+      setIsFullscreen(res === 'entered');
+      requestAnimationFrame(() => engineRef.current?.resize());
+      window.setTimeout(() => engineRef.current?.resize(), 180);
+    }
+  }, [showViewportToast]);
+
+  const handleSelectLanguage = useCallback(
+    (code: LanguageCode) => {
+      soundEngine.unlock();
+      soundEngine.playUiTick();
+      updateSave((prev) => ({ ...prev, language: code }));
+    },
+    [updateSave]
+  );
+
+  const handleUpgradeStat = useCallback(
+    (stat: StatKey) => {
+      soundEngine.unlock();
+      updateSave((prev) => {
+        if (!canAffordUpgrade(stat, prev.stats[stat], prev.embers, prev.resources)) return prev;
+        const req = getUpgradeRequirement(stat, prev.stats[stat]);
+        soundEngine.playHeal();
+        const nextResources = req.resource && req.resourceAmount
+          ? {
+              ...prev.resources,
+              [req.resource]: prev.resources[req.resource] - req.resourceAmount,
+            }
+          : prev.resources;
+        return {
+          ...prev,
+          embers: prev.embers - req.embers,
+          resources: nextResources,
+          stats: { ...prev.stats, [stat]: prev.stats[stat] + 1 },
+        };
+      });
+    },
+    [updateSave]
+  );
+
+  const handleEquipRelic = useCallback(
+    (relicId: RelicId) => {
+      soundEngine.unlock();
+      soundEngine.playUiTick();
+      updateSave((prev) => ({ ...prev, equippedRelic: relicId }));
+    },
+    [updateSave]
+  );
+
+  const handleUnlockPerk = useCallback(
+    (perkId: PerkId) => {
+      soundEngine.unlock();
+      updateSave((prev) => {
+        if (prev.unlockedPerks.includes(perkId)) return prev;
+        const def = PERKS.find((p) => p.id === perkId);
+        if (!def) return prev;
+        if (
+          prev.embers < def.costAsh ||
+          prev.resources.cinderRelics < def.costRelics ||
+          prev.resources.shrineOfferings < def.costOfferings
+        ) {
+          return prev;
+        }
+        soundEngine.playShrineRest();
+        return {
+          ...prev,
+          embers: prev.embers - def.costAsh,
+          resources: {
+            ...prev.resources,
+            cinderRelics: prev.resources.cinderRelics - def.costRelics,
+            shrineOfferings: prev.resources.shrineOfferings - def.costOfferings,
+          },
+          unlockedPerks: [...prev.unlockedPerks, perkId],
+          activePerks: [...prev.activePerks, perkId],
+        };
+      });
+    },
+    [updateSave]
+  );
+
+  const handleTogglePerk = useCallback(
+    (perkId: PerkId) => {
+      soundEngine.unlock();
+      soundEngine.playUiTick();
+      updateSave((prev) => {
+        if (!prev.unlockedPerks.includes(perkId)) return prev;
+        const active = prev.activePerks.includes(perkId);
+        return {
+          ...prev,
+          activePerks: active
+            ? prev.activePerks.filter((id) => id !== perkId)
+            : [...prev.activePerks, perkId],
+        };
+      });
+    },
+    [updateSave]
+  );
+
+  const handleUnlockSkin = useCallback(
+    (skinId: CharacterSkinId) => {
+      soundEngine.unlock();
+      updateSave((prev) => {
+        if (prev.unlockedSkins.includes(skinId)) return prev;
+        const skin = CHARACTER_SKINS.find((s) => s.id === skinId);
+        if (!skin || !isCharacterSkinUnlockable(prev, skin)) return prev;
+        soundEngine.playLevelUp();
+        const nextTokens =
+          skin.unlockKind === 'token'
+            ? Math.max(0, prev.skinTokens - (skin.unlockValue ?? 1))
+            : prev.skinTokens;
+        const nextEmbers =
+          skin.unlockKind === 'ash_shards'
+            ? Math.max(0, prev.embers - (skin.unlockAsh ?? 0))
+            : prev.embers;
+        const nextResources =
+          skin.unlockKind === 'ash_shards' && skin.unlockResource && skin.unlockResourceAmount
+            ? {
+                ...prev.resources,
+                [skin.unlockResource]: Math.max(
+                  0,
+                  prev.resources[skin.unlockResource] - skin.unlockResourceAmount
+                ),
+              }
+            : prev.resources;
+        return {
+          ...prev,
+          embers: nextEmbers,
+          skinTokens: nextTokens,
+          resources: nextResources,
+          unlockedSkins: [...prev.unlockedSkins, skinId],
+          equippedSkin: skinId,
+        };
+      });
+    },
+    [updateSave]
+  );
+
+  const handleEquipSkin = useCallback(
+    (skinId: CharacterSkinId) => {
+      soundEngine.unlock();
+      soundEngine.playUiTick();
+      updateSave((prev) =>
+        prev.unlockedSkins.includes(skinId) ? { ...prev, equippedSkin: skinId } : prev
+      );
+    },
+    [updateSave]
+  );
+
+  const handleEquipSwordSkin = useCallback(
+    (swordId: SwordSkinId) => {
+      soundEngine.unlock();
+      if (isNoSwordSkin(saveRef.current.equippedSkin) || isHeadbuttOnlySkin(saveRef.current.equippedSkin)) {
+        soundEngine.playBlock();
+        return;
+      }
+      soundEngine.playUiTick();
+      updateSave((prev) =>
+        prev.unlockedSwordSkins.includes(swordId) ? { ...prev, equippedSwordSkin: swordId } : prev
+      );
+    },
+    [updateSave]
+  );
+
+  const handleClaimQuest = useCallback(
+    (questId: QuestId) => {
+      soundEngine.unlock();
+      updateSave((prev) => {
+        const quest = SWORD_QUESTS.find((q) => q.id === questId);
+        if (!quest || !isQuestReadyToClaim(prev, quest)) return prev;
+        soundEngine.playLevelUp();
+        const gained = computeLevelGain(prev.level, prev.xp, quest.xpReward);
+        const nextSwords =
+          quest.swordReward && !prev.unlockedSwordSkins.includes(quest.swordReward)
+            ? [...prev.unlockedSwordSkins, quest.swordReward]
+            : prev.unlockedSwordSkins;
+        const nextEquippedSword = quest.swordReward ?? prev.equippedSwordSkin;
+        return {
+          ...prev,
+          level: gained.level,
+          xp: gained.xp,
+          skillPoints: prev.skillPoints + gained.levelsGained,
+          embers: prev.embers + quest.ashReward,
+          skinTokens: prev.skinTokens + (quest.tokenReward ?? 0),
+          unlockedSwordSkins: nextSwords,
+          equippedSwordSkin: nextEquippedSword,
+          claimedQuests: [...prev.claimedQuests, questId],
+        };
+      });
+      engineRef.current?.pushExternalToast('quest', 1);
+    },
+    [updateSave]
+  );
+
+  const handleToggleCharm = useCallback(
+    (charmId: CharmId) => {
+      soundEngine.unlock();
+      updateSave((prev) => {
+        if (!canEquipCharm(prev, charmId)) return prev;
+        soundEngine.playUiTick();
+        const equipped = prev.equippedCharms.includes(charmId);
+        return {
+          ...prev,
+          equippedCharms: equipped
+            ? prev.equippedCharms.filter((id) => id !== charmId)
+            : [...prev.equippedCharms, charmId],
+        };
+      });
+    },
+    [updateSave]
+  );
+
+  const handleUnlockSkillNode = useCallback(
+    (nodeId: SkillNodeId) => {
+      soundEngine.unlock();
+      const node = SKILL_NODES.find((n) => n.id === nodeId);
+      if (!node) return;
+      let grantedAbility: string | null = null;
+      let grantedSpell: string | null = null;
+      updateSave((prev) => {
+        if (!canUnlockSkillNode(prev, node)) return prev;
+        soundEngine.playLevelUp();
+        const nextResources = node.resource
+          ? {
+              ...prev.resources,
+              [node.resource.kind]: Math.max(0, prev.resources[node.resource.kind] - node.resource.amount),
+            }
+          : prev.resources;
+        const nextAbilities =
+          node.grantsAbility && !prev.unlockedAbilities.includes(node.grantsAbility)
+            ? [...prev.unlockedAbilities, node.grantsAbility]
+            : prev.unlockedAbilities;
+        const nextSpells =
+          node.grantsSpell && !prev.unlockedSpells.includes(node.grantsSpell)
+            ? [...prev.unlockedSpells, node.grantsSpell]
+            : prev.unlockedSpells;
+        if (node.grantsAbility) grantedAbility = node.grantsAbility;
+        if (node.grantsSpell) grantedSpell = node.grantsSpell;
+        return {
+          ...prev,
+          skillPoints: prev.skillPoints - node.spCost,
+          embers: prev.embers - node.ashCost,
+          resources: nextResources,
+          skillNodes: [...prev.skillNodes, node.id],
+          unlockedAbilities: nextAbilities,
+          unlockedSpells: nextSpells,
+        };
+      });
+      if (grantedAbility) {
+        engineRef.current?.pushExternalToast('ability', 1, grantedAbility);
+      } else if (grantedSpell) {
+        engineRef.current?.pushExternalToast('spell', 1, grantedSpell);
+      }
+    },
+    [updateSave]
+  );
+
+  const handleBuySkillPoint = useCallback(() => {
+    soundEngine.unlock();
+    updateSave((prev) => {
+      if (prev.xp < 180) return prev;
+      soundEngine.playLevelUp();
+      return {
+        ...prev,
+        xp: prev.xp - 180,
+        skillPoints: prev.skillPoints + 1,
+      };
+    });
+  }, [updateSave]);
+
+  const handleForgeNail = useCallback(() => {
+    soundEngine.unlock();
+    updateSave((prev) => {
+      const nextStep = NAIL_FORGE_STEPS.find((s) => s.level === prev.nailLevel + 1);
+      if (!nextStep) return prev;
+      if (
+        prev.embers < nextStep.ashCost ||
+        prev.resources.ironShards < nextStep.ironCost ||
+        prev.resources.cinderRelics < nextStep.relicCost ||
+        prev.resources.shrineOfferings < nextStep.offeringCost
+      ) {
+        return prev;
+      }
+      soundEngine.playLevelUp();
+      return {
+        ...prev,
+        nailLevel: Math.min(MAX_NAIL_LEVEL, prev.nailLevel + 1),
+        embers: prev.embers - nextStep.ashCost,
+        resources: {
+          ...prev.resources,
+          ironShards: prev.resources.ironShards - nextStep.ironCost,
+          cinderRelics: prev.resources.cinderRelics - nextStep.relicCost,
+          shrineOfferings: prev.resources.shrineOfferings - nextStep.offeringCost,
+        },
+      };
+    });
+  }, [updateSave]);
+
+  const handleBuyWare = useCallback(
+    (wareId: string) => {
+      soundEngine.unlock();
+      const ware = MERCHANT_WARES.find((m) => m.id === wareId);
+      if (!ware) return;
+      updateSave((prev) => {
+        if (ware.oneTime && prev.purchasedItems.includes(ware.id)) return prev;
+        if (prev.embers < ware.ashCost) return prev;
+        if (ware.resource && prev.resources[ware.resource.kind] < ware.resource.amount) return prev;
+        soundEngine.playPickup();
+        const nextResources = ware.resource
+          ? {
+              ...prev.resources,
+              [ware.resource.kind]: prev.resources[ware.resource.kind] - ware.resource.amount,
+            }
+          : prev.resources;
+        return {
+          ...prev,
+          embers: prev.embers - ware.ashCost,
+          resources: nextResources,
+          purchasedItems: ware.oneTime ? [...prev.purchasedItems, ware.id] : prev.purchasedItems,
+          charmNotches:
+            ware.kind === 'notch'
+              ? Math.min(MAX_CHARM_NOTCHES, prev.charmNotches + 1)
+              : prev.charmNotches,
+          unlockedCharms:
+            ware.kind === 'charm' && ware.charmId && !prev.unlockedCharms.includes(ware.charmId)
+              ? [...prev.unlockedCharms, ware.charmId]
+              : prev.unlockedCharms,
+          unlockedSpells:
+            ware.kind === 'spell' && ware.spellId && !prev.unlockedSpells.includes(ware.spellId)
+              ? [...prev.unlockedSpells, ware.spellId]
+              : prev.unlockedSpells,
+          skillPoints: ware.kind === 'skill_point' ? prev.skillPoints + 1 : prev.skillPoints,
+          skinTokens: ware.kind === 'token' ? prev.skinTokens + 1 : prev.skinTokens,
+        };
+      });
+    },
+    [updateSave]
+  );
+
+  const handleClaimNpcQuest = useCallback(
+    (npcId: NpcId) => {
+      soundEngine.unlock();
+      updateSave((prev) => {
+        const status = getNpcQuestStatus(prev, npcId);
+        if (!status.readyToClaim) return prev;
+        soundEngine.playLevelUp();
+        const nextStage = (prev.npcProgress[npcId] ?? 0) + 1;
+        const nextNpcProgress = { ...prev.npcProgress, [npcId]: nextStage };
+        if (npcId === 'vorr') {
+          return {
+            ...prev,
+            npcProgress: nextNpcProgress,
+            charmNotches: Math.min(MAX_CHARM_NOTCHES, prev.charmNotches + 1),
+            embers: prev.embers + 350,
+          };
+        }
+        if (npcId === 'mirel') {
+          return {
+            ...prev,
+            npcProgress: nextNpcProgress,
+            charmNotches: Math.min(MAX_CHARM_NOTCHES, prev.charmNotches + 1),
+            embers: prev.embers + 400,
+          };
+        }
+        if (npcId === 'aldric') {
+          if (nextStage === 1) {
+            return {
+              ...prev,
+              npcProgress: nextNpcProgress,
+              unlockedCharms: prev.unlockedCharms.includes('thorns_of_agony')
+                ? prev.unlockedCharms
+                : [...prev.unlockedCharms, 'thorns_of_agony'],
+              embers: prev.embers + 300,
+            };
+          }
+          if (nextStage === 2) {
+            return {
+              ...prev,
+              npcProgress: nextNpcProgress,
+              charmNotches: Math.min(MAX_CHARM_NOTCHES, prev.charmNotches + 1),
+              embers: prev.embers + 650,
+            };
+          }
+          return {
+            ...prev,
+            npcProgress: nextNpcProgress,
+            skillPoints: prev.skillPoints + 2,
+            skinTokens: prev.skinTokens + 1,
+            embers: prev.embers + 1400,
+          };
+        }
+        // elara
+        if (nextStage === 1) {
+          const gained = computeLevelGain(prev.level, prev.xp, 250);
+          return {
+            ...prev,
+            npcProgress: nextNpcProgress,
+            level: gained.level,
+            xp: gained.xp,
+            skillPoints: prev.skillPoints + 1 + gained.levelsGained,
+          };
+        }
+        return {
+          ...prev,
+          npcProgress: nextNpcProgress,
+          charmNotches: Math.min(MAX_CHARM_NOTCHES, prev.charmNotches + 1),
+          embers: prev.embers + 1000,
+        };
+      });
+    },
+    [updateSave]
+  );
+
+  const handleCloseNpcModal = useCallback(() => {
+    soundEngine.playUiTick();
+    setActiveNpcId(null);
+    setScreen('FIGHTING');
+    engineRef.current?.setPaused(false);
+  }, []);
+
+  const handleStartBossRush = useCallback((mode: 'full' | 'tier', tier?: BossTierId) => {
+    soundEngine.unlock();
+    soundEngine.playUiTick();
+    keysRef.current.clear();
+    setBossRushModalOpen(false);
+    setRushVictoryInfo(null);
+    setDefeatContext(null);
+    setScreen('FIGHTING');
+    requestAnimationFrame(() => {
+      engineRef.current?.resize();
+      engineRef.current?.startBossRush(saveRef.current, mode, tier);
+    });
+  }, []);
+
+  const handleConfirmNgPlus = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playLevelUp();
+    const fresh = createFreshSave(
+      saveRef.current.difficulty,
+      saveRef.current.language,
+      saveRef.current.muted,
+      saveRef.current.orientationMode ?? 'auto'
+    );
+    const nextSave: SaveData = {
+      ...fresh,
+      startedWorld: true,
+      embers: saveRef.current.embers,
+      stats: { ...saveRef.current.stats },
+      equippedRelic: saveRef.current.equippedRelic,
+      unlockedRelics: saveRef.current.unlockedRelics,
+      unlockedPerks: saveRef.current.unlockedPerks,
+      activePerks: saveRef.current.activePerks,
+      resources: { ...saveRef.current.resources },
+      level: saveRef.current.level,
+      xp: saveRef.current.xp,
+      skinTokens: saveRef.current.skinTokens,
+      unlockedSkins: saveRef.current.unlockedSkins,
+      equippedSkin: saveRef.current.equippedSkin,
+      unlockedSwordSkins: saveRef.current.unlockedSwordSkins,
+      equippedSwordSkin: saveRef.current.equippedSwordSkin,
+      questProgress: { ...saveRef.current.questProgress },
+      claimedQuests: saveRef.current.claimedQuests,
+      nailLevel: saveRef.current.nailLevel,
+      charmNotches: saveRef.current.charmNotches,
+      unlockedCharms: saveRef.current.unlockedCharms,
+      equippedCharms: saveRef.current.equippedCharms,
+      skillNodes: saveRef.current.skillNodes,
+      skillPoints: saveRef.current.skillPoints,
+      unlockedAbilities: saveRef.current.unlockedAbilities,
+      unlockedSpells: saveRef.current.unlockedSpells,
+      purchasedItems: saveRef.current.purchasedItems,
+      ngPlusCycle: saveRef.current.ngPlusCycle + 1,
+      bossRushBestSec: saveRef.current.bossRushBestSec,
+      bossRushCompletedCount: saveRef.current.bossRushCompletedCount,
+    };
+    persistSaveData(nextSave);
+    setSave(nextSave);
+    saveRef.current = nextSave;
+    setActiveShrineId(fresh.lastShrineId);
+    setNgPlusModalOpen(false);
+    enterWorld(nextSave, fresh.currentRoomId, true);
+  }, [enterWorld]);
+
+  const handleWatermarkTap = useCallback(() => {
+    if (adminStateRef.current.unlocked) {
+      if (screen === 'FIGHTING') {
+        engineRef.current?.setPaused(true);
+      }
+      setAdminModalOpen(true);
+      return;
+    }
+    const now = Date.now();
+    const recent = watermarkTapsRef.current.filter((ts) => now - ts <= 3000);
+    recent.push(now);
+    watermarkTapsRef.current = recent;
+    if (recent.length >= 7) {
+      watermarkTapsRef.current = [];
+      if (screen === 'FIGHTING') {
+        engineRef.current?.setPaused(true);
+      }
+      setPasscodeModalOpen(true);
+    }
+  }, [screen]);
+
+  const handlePasscodeSuccess = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playLevelUp();
+    setAdminState((prev) => {
+      const next: OwnerAdminState = { ...prev, unlocked: true };
+      persistOwnerAdminState(next);
+      return next;
+    });
+    setPasscodeModalOpen(false);
+    setAdminModalOpen(true);
+  }, []);
+
+  const handleClosePasscodeModal = useCallback(() => {
+    setPasscodeModalOpen(false);
+    if (
+      screen === 'FIGHTING' &&
+      !mapOpenFrom &&
+      !diffModalMode &&
+      !langModalOpen &&
+      !wardrobeOpen &&
+      !loadoutOpen &&
+      !bossRushModalOpen &&
+      !ngPlusModalOpen &&
+      !adminModalOpen
+    ) {
+      engineRef.current?.setPaused(false);
+    }
+  }, [
+    screen,
+    mapOpenFrom,
+    diffModalMode,
+    langModalOpen,
+    wardrobeOpen,
+    loadoutOpen,
+    bossRushModalOpen,
+    ngPlusModalOpen,
+    adminModalOpen,
+  ]);
+
+  const handleCloseAdminModal = useCallback(() => {
+    setAdminModalOpen(false);
+    if (
+      screen === 'FIGHTING' &&
+      !mapOpenFrom &&
+      !diffModalMode &&
+      !langModalOpen &&
+      !wardrobeOpen &&
+      !loadoutOpen &&
+      !bossRushModalOpen &&
+      !ngPlusModalOpen &&
+      !passcodeModalOpen
+    ) {
+      engineRef.current?.setPaused(false);
+    }
+  }, [
+    screen,
+    mapOpenFrom,
+    diffModalMode,
+    langModalOpen,
+    wardrobeOpen,
+    loadoutOpen,
+    bossRushModalOpen,
+    ngPlusModalOpen,
+    passcodeModalOpen,
+  ]);
+
+  const handleAdminUnlockAllSkins = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playLevelUp();
+    updateSave((prev) => ({
+      ...prev,
+      unlockedSkins: CHARACTER_SKINS.map((s) => s.id),
+      unlockedSwordSkins: SWORD_SKINS.map((s) => s.id),
+    }));
+  }, [updateSave]);
+
+  const handleAdminOpenWardrobe = useCallback(() => {
+    soundEngine.playUiTick();
+    setAdminModalOpen(false);
+    setWardrobeOpen(true);
+  }, []);
+
+  const handleAdminGrantMaxResources = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playShrineRest();
+    const allRelics = RELICS.map((r) => r.id).filter((id): id is Exclude<RelicId, 'none'> => id !== 'none');
+    updateSave((prev) => ({
+      ...prev,
+      embers: prev.embers + 10000,
+      skinTokens: Math.max(prev.skinTokens, 99),
+      unlockedRelics: allRelics,
+      equippedRelic: prev.equippedRelic === 'none' ? 'wardens_iron' : prev.equippedRelic,
+      resources: {
+        boneShards: Math.max(prev.resources.boneShards, 999),
+        ironShards: Math.max(prev.resources.ironShards, 999),
+        cinderRelics: Math.max(prev.resources.cinderRelics, 999),
+        shrineOfferings: Math.max(prev.resources.shrineOfferings, 999),
+      },
+    }));
+    requestAnimationFrame(() => {
+      engineRef.current?.healAndRestoreVitals(saveRef.current);
+    });
+  }, [updateSave]);
+
+  const handleAdminAddLevel = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playLevelUp();
+    updateSave((prev) => {
+      if (prev.level >= MAX_LEVEL) return prev;
+      const nextLevel = Math.min(MAX_LEVEL, prev.level + 1);
+      return {
+        ...prev,
+        level: nextLevel,
+        xp: nextLevel >= MAX_LEVEL ? 0 : prev.xp,
+        skillPoints: prev.skillPoints + 1,
+      };
+    });
+  }, [updateSave]);
+
+  const handleAdminAddXp = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playLevelUp();
+    updateSave((prev) => {
+      const gained = computeLevelGain(prev.level, prev.xp, 1000);
+      return {
+        ...prev,
+        level: gained.level,
+        xp: gained.xp,
+        skillPoints: prev.skillPoints + gained.levelsGained,
+      };
+    });
+  }, [updateSave]);
+
+  const handleAdminSetMaxLevel = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playLevelUp();
+    updateSave((prev) => ({
+      ...prev,
+      level: MAX_LEVEL,
+      xp: 0,
+    }));
+    requestAnimationFrame(() => {
+      engineRef.current?.healAndRestoreVitals(saveRef.current);
+    });
+  }, [updateSave]);
+
+  const handleAdminCompleteAllQuests = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playLevelUp();
+    updateSave((prev) => {
+      const questSwordRewards = SWORD_QUESTS.map((q) => q.swordReward).filter(
+        (id): id is SwordSkinId => Boolean(id)
+      );
+      const nextSwordSkins = Array.from(new Set([...prev.unlockedSwordSkins, ...questSwordRewards]));
+      return {
+        ...prev,
+        questProgress: {
+          enemiesSlain: Math.max(prev.questProgress.enemiesSlain, 500),
+          parries: Math.max(prev.questProgress.parries, 50),
+          ripostes: Math.max(prev.questProgress.ripostes, 50),
+          bossNoHeal: true,
+          bossSpeed: true,
+          bossNoHit: true,
+        },
+        claimedQuests: SWORD_QUESTS.map((q) => q.id),
+        unlockedSwordSkins: nextSwordSkins,
+      };
+    });
+  }, [updateSave]);
+
+  const handleAdminDiscoverAllShrines = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playShrineRest();
+    updateSave((prev) => ({
+      ...prev,
+      discoveredShrines: Array.from(new Set([...prev.discoveredShrines, ...SHRINES.map((s) => s.id)])),
+      discoveredRooms: Array.from(new Set([...prev.discoveredRooms, ...SHRINES.map((s) => s.roomId)])),
+    }));
+  }, [updateSave]);
+
+  const handleAdminUnlockMaxBuild = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playLevelUp();
+    updateSave((prev) => ({
+      ...prev,
+      nailLevel: MAX_NAIL_LEVEL,
+      charmNotches: MAX_CHARM_NOTCHES,
+      unlockedCharms: CHARMS.map((c) => c.id),
+      skillNodes: SKILL_NODES.map((n) => n.id),
+      skillPoints: Math.max(prev.skillPoints, 10),
+      unlockedAbilities: ['double_jump', 'air_dash', 'ground_slam'],
+      unlockedSpells: ASH_SPELLS.map((sp) => sp.id),
+    }));
+  }, [updateSave]);
+
+  const handleAdminToggleGodMode = useCallback(() => {
+    soundEngine.playUiTick();
+    setAdminState((prev) => {
+      const next: OwnerAdminState = { ...prev, godMode: !prev.godMode };
+      persistOwnerAdminState(next);
+      return next;
+    });
+  }, []);
+
+  const handleAdminToggleOneHitKill = useCallback(() => {
+    soundEngine.playUiTick();
+    setAdminState((prev) => {
+      const next: OwnerAdminState = { ...prev, oneHitKill: !prev.oneHitKill };
+      persistOwnerAdminState(next);
+      return next;
+    });
+  }, []);
+
+  const handleAdminResetHealPlayer = useCallback(() => {
+    soundEngine.unlock();
+    engineRef.current?.healAndRestoreVitals(saveRef.current);
+    if (screen === 'DEFEAT') {
+      setDefeatContext(null);
+      setScreen('FIGHTING');
+    }
+  }, [screen]);
+
+  const handleAdminToggleUnlockGatesOnTeleport = useCallback(() => {
+    soundEngine.playUiTick();
+    setAdminState((prev) => {
+      const next: OwnerAdminState = {
+        ...prev,
+        unlockGatesOnTeleport: !prev.unlockGatesOnTeleport,
+      };
+      persistOwnerAdminState(next);
+      return next;
+    });
+  }, []);
+
+  const handleAdminTeleportToZone = useCallback(
+    (roomId: string) => {
+      soundEngine.unlock();
+      const target = getRoomById(roomId);
+      const shouldUnlockAdjacent = adminState.unlockGatesOnTeleport;
+
+      const prev = saveRef.current;
+      const nextDiscoveredRooms = new Set<string>(prev.discoveredRooms);
+      nextDiscoveredRooms.add(target.id);
+      const nextDiscoveredShrines = new Set(prev.discoveredShrines);
+      if (target.shrineId) {
+        nextDiscoveredShrines.add(target.shrineId);
+      }
+
+      const nextOpenedDoors = new Set<string>(prev.openedDoors ?? []);
+      const nextUnlockedKeys = new Set(prev.unlockedKeys);
+      const nextOpenedShortcuts = new Set(prev.openedShortcuts);
+
+      if (shouldUnlockAdjacent) {
+        for (const ex of target.exits) {
+          if (ex.doorId) nextOpenedDoors.add(ex.doorId);
+          if (ex.requiresKey) nextUnlockedKeys.add(ex.requiresKey);
+          if (ex.shortcutId) nextOpenedShortcuts.add(ex.shortcutId);
+          const adj = getRoomById(ex.toRoomId);
+          for (const adjEx of adj.exits) {
+            if (adjEx.toRoomId === target.id) {
+              if (adjEx.doorId) nextOpenedDoors.add(adjEx.doorId);
+              if (adjEx.requiresKey) nextUnlockedKeys.add(adjEx.requiresKey);
+              if (adjEx.shortcutId) nextOpenedShortcuts.add(adjEx.shortcutId);
+            }
+          }
+        }
+        for (const r of WORLD_ROOMS) {
+          for (const ex of r.exits) {
+            if (ex.toRoomId === target.id) {
+              if (ex.doorId) nextOpenedDoors.add(ex.doorId);
+              if (ex.requiresKey) nextUnlockedKeys.add(ex.requiresKey);
+              if (ex.shortcutId) nextOpenedShortcuts.add(ex.shortcutId);
+            }
+          }
+        }
+      }
+
+      const nextSave: SaveData = {
+        ...prev,
+        startedWorld: true,
+        currentRoomId: target.id,
+        lastShrineId: target.shrineId ?? prev.lastShrineId,
+        discoveredRooms: Array.from(nextDiscoveredRooms),
+        discoveredShrines: Array.from(nextDiscoveredShrines),
+        openedDoors: Array.from(nextOpenedDoors),
+        unlockedKeys: Array.from(nextUnlockedKeys),
+        openedShortcuts: Array.from(nextOpenedShortcuts),
+      };
+
+      saveRef.current = nextSave;
+      setSave(nextSave);
+      persistSaveData(nextSave);
+
+      // Clear all active overlays/combat inputs so teleport lands cleanly
+      keysRef.current.clear();
+      setAdminModalOpen(false);
+      setWardrobeOpen(false);
+      setLoadoutOpen(false);
+      setBossRushModalOpen(false);
+      setNgPlusModalOpen(false);
+      setLangModalOpen(false);
+      setDiffModalMode(null);
+      setMapOpenFrom(null);
+      setActiveLore(null);
+      setActiveNpcId(null);
+      setDefeatContext(null);
+      setScreen('FIGHTING');
+
+      requestAnimationFrame(() => {
+        engineRef.current?.resize();
+        engineRef.current?.teleportToZone(nextSave, target.id);
+      });
+    },
+    [adminState.unlockGatesOnTeleport]
+  );
+
+  const handleAdminLockMenu = useCallback(() => {
+    soundEngine.playUiTick();
+    const locked: OwnerAdminState = {
+      unlocked: false,
+      godMode: false,
+      oneHitKill: false,
+      unlockGatesOnTeleport: true,
+    };
+    persistOwnerAdminState(locked);
+    setAdminState(locked);
+    setAdminModalOpen(false);
+    if (
+      screen === 'FIGHTING' &&
+      !mapOpenFrom &&
+      !diffModalMode &&
+      !langModalOpen &&
+      !wardrobeOpen &&
+      !loadoutOpen &&
+      !bossRushModalOpen &&
+      !ngPlusModalOpen &&
+      !passcodeModalOpen
+    ) {
+      engineRef.current?.setPaused(false);
+    }
+  }, [
+    screen,
+    mapOpenFrom,
+    diffModalMode,
+    langModalOpen,
+    wardrobeOpen,
+    loadoutOpen,
+    bossRushModalOpen,
+    ngPlusModalOpen,
+    passcodeModalOpen,
+  ]);
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (screen !== 'FIGHTING' || touchActive) return;
+    soundEngine.unlock();
+    if (e.button === 2) {
+      engineRef.current?.triggerAction('heavy');
+    } else if (e.button === 0) {
+      engineRef.current?.triggerAction('attack');
+    }
+  };
+
+  const completionPct = getWorldCompletionPct(save);
+  const readyQuestCount = SWORD_QUESTS.filter((q) => isQuestReadyToClaim(save, q)).length;
+  const diffCfg = getDifficultyConfig(save.difficulty);
+  const diffLoc = getDifficultyText(lang, save.difficulty);
+  const hasExistingProgress = save.startedWorld || save.defeatedBosses.length > 0;
+  const orientationMismatch = orientationMode !== 'auto' && orientationMode !== actualOrientation;
+  const layoutMode: 'auto' | 'landscape-framed' | 'portrait-framed' =
+    orientationMode === 'landscape' && actualOrientation === 'portrait'
+      ? 'landscape-framed'
+      : orientationMode === 'portrait' && actualOrientation === 'landscape'
+        ? 'portrait-framed'
+        : 'auto';
+
+  return (
+    <div ref={viewportRef} className="viewport-shell" data-layout={layoutMode}>
+      <div className="game-stage">
+        {/* Persistent Game Canvas (wrapped so forced landscape frames cleanly inside portrait viewport) */}
+        <div className="game-canvas-wrap absolute inset-0">
+          <canvas
+            ref={canvasRef}
+            onPointerDown={handleCanvasPointerDown}
+            onContextMenu={(e) => e.preventDefault()}
+            className={`block h-full w-full ${
+              screen === 'TITLE' ? 'opacity-0 pointer-events-none' : 'opacity-100'
+            }`}
+          />
+        </div>
+
+        {/* Subtle Owner Watermark (secret 7-tap trigger; zero visual affordances) */}
+        <div className="pointer-events-none absolute top-[max(2px,env(safe-area-inset-top))] inset-x-0 z-[45] flex justify-center">
+          <button
+            type="button"
+            dir="ltr"
+            onClick={handleWatermarkTap}
+            aria-label={OWNER_WATERMARK}
+            tabIndex={-1}
+            className="pointer-events-auto bg-transparent border-0 px-2.5 py-0.5 text-[10px] leading-none tracking-[0.16em] text-[#cbb68e]/45 hover:text-[#cbb68e]/65 transition-colors cursor-default select-none focus:outline-none"
+          >
+            {OWNER_WATERMARK}
+          </button>
+        </div>
+
+      {/* TITLE SCREEN */}
+      {screen === 'TITLE' && (
+        <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden">
+          <TitleCanvas />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080706]/88 via-transparent to-[#080706]/62" />
+
+          <div className="relative pt-[max(20px,calc(env(safe-area-inset-top)+12px))] px-5 sm:px-8 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-[11px] sm:text-xs font-mono-num tracking-wide text-[#ded5c6]/90 min-w-0 truncate drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
+              {hasExistingProgress ? (
+                <>
+                  <span style={{ color: diffCfg.badgeColor }}>{diffLoc.name}</span>
+                  {save.ngPlusCycle > 0 && (
+                    <>
+                      <span aria-hidden="true" className="text-[#8d8170]">·</span>
+                      <span className="text-[#e89552] font-semibold">
+                        {formatStr(e.ngPlusCycleLabel, { n: save.ngPlusCycle })}
+                      </span>
+                    </>
+                  )}
+                  <span aria-hidden="true" className="text-[#8d8170]">·</span>
+                  <span className="text-[#f5d29c]">{p.levelShort}{save.level}</span>
+                  <span aria-hidden="true" className="text-[#8d8170]">·</span>
+                  <span>{completionPct}%</span>
+                  <span className="hidden sm:inline">· {formatTime(save.playTimeSec)}</span>
+                </>
+              ) : (
+                <span>{formatStr(t.bossesSlain, { done: 0, total: 30 })}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleCycleOrientation}
+                aria-label={`${v.orientation}: ${getOrientationLabel(lang, orientationMode)}`}
+                title={`${v.orientation}: ${getOrientationLabel(lang, orientationMode)}`}
+                className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center transition-colors ${
+                  orientationMode !== 'auto'
+                    ? 'border border-[#d99b4c]/70 bg-[#231b12]/80 text-[#f5c784] backdrop-blur-md'
+                    : 'obsidian-btn-ghost'
+                }`}
+              >
+                {orientationMode === 'landscape' ? (
+                  <RectangleHorizontal className="h-4 w-4" />
+                ) : orientationMode === 'portrait' ? (
+                  <RectangleVertical className="h-4 w-4" />
+                ) : (
+                  <RotateCw className="h-4 w-4" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleFullscreen}
+                aria-label={isFullscreen ? v.exitFullscreen : v.fullscreen}
+                title={isFullscreen ? v.exitFullscreen : v.fullscreen}
+                className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center transition-colors ${
+                  isFullscreen
+                    ? 'border border-[#d99b4c]/70 bg-[#231b12]/80 text-[#f5c784] backdrop-blur-md'
+                    : 'obsidian-btn-ghost'
+                }`}
+              >
+                {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLangModalOpen(true)}
+                aria-label={t.language}
+                className="flex h-9 sm:h-10 px-2.5 sm:px-3 items-center gap-1.5 obsidian-btn-ghost text-xs whitespace-nowrap"
+              >
+                <Globe className="h-4 w-4" />
+                <span className="hidden sm:inline">{langMeta.nativeName}</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={t.toggleMute}
+                className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center obsidian-btn-ghost"
+              >
+                {save.muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+
+          <div className="relative px-6 pb-safe pb-8 sm:pb-12 flex flex-col items-center text-center animate-panel-enter">
+            <h1 className="font-display text-5xl sm:text-7xl font-semibold tracking-[0.22em] text-[#f5efe4] drop-shadow-[0_8px_36px_rgba(0,0,0,0.95)]">
+              {t.gameTitle}
+            </h1>
+            <div className="editorial-divider w-44 sm:w-64 my-3.5" />
+            <p className="max-w-md text-xs sm:text-sm text-[#d9d0c1]/90 leading-relaxed drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
+              {t.tagline}
+            </p>
+
+            <div className="mt-7 flex flex-col items-center gap-2.5 w-full max-w-md">
+              <div className="flex flex-col sm:flex-row items-center gap-3 w-full">
+                {hasExistingProgress ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleContinueWorld}
+                      className="w-full min-h-[52px] px-7 obsidian-btn-primary font-display text-sm sm:text-base font-semibold tracking-[0.14em] flex items-center justify-center gap-2.5 whitespace-nowrap"
+                    >
+                      <Swords className="h-4 w-4 shrink-0" />
+                      {w.continueWorld}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleNewGameClick}
+                      className="w-full sm:w-auto min-h-[52px] px-6 obsidian-btn-ghost text-sm font-medium whitespace-nowrap shrink-0"
+                    >
+                      {w.newGame}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleNewGameClick}
+                    className="w-full min-h-[52px] px-7 obsidian-btn-primary font-display text-sm sm:text-base font-semibold tracking-[0.14em] flex items-center justify-center gap-2.5 whitespace-nowrap"
+                  >
+                    <Swords className="h-4 w-4 shrink-0" />
+                    {w.newGame}
+                  </button>
+                )}
+              </div>
+
+              {hasExistingProgress && (
+                <div className="flex flex-wrap items-center justify-center gap-2 w-full">
+                  <button
+                    type="button"
+                    onClick={() => setBossRushModalOpen(true)}
+                    className="flex-1 min-h-[42px] px-4 obsidian-btn-secondary text-xs sm:text-sm font-medium whitespace-nowrap flex items-center justify-center gap-1.5"
+                  >
+                    <Swords className="h-3.5 w-3.5 text-[#f5c784] shrink-0" />
+                    <span>{e.bossRushBtn}</span>
+                  </button>
+                  {save.defeatedBosses.includes('cinderlord') && (
+                    <button
+                      type="button"
+                      onClick={() => setNgPlusModalOpen(true)}
+                      className="flex-1 min-h-[42px] px-4 obsidian-btn-secondary text-xs sm:text-sm font-medium whitespace-nowrap flex items-center justify-center gap-1.5 border-[#e89552]/65 text-[#f5d29c]"
+                    >
+                      <Flame className="h-3.5 w-3.5 text-[#f5b971] shrink-0" />
+                      <span>{formatStr(e.ngPlusBtn, { n: save.ngPlusCycle + 1 })}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ASHEN SHRINE SANCTUARY */}
+      {screen === 'SHRINE' && (
+        <div className="fixed inset-0 z-30">
+          <ShrineView
+            save={save}
+            lang={lang}
+            activeShrineId={activeShrineId}
+            orientationMode={orientationMode}
+            isFullscreen={isFullscreen}
+            onSetOrientation={handleSetOrientation}
+            onToggleFullscreen={handleToggleFullscreen}
+            onUpgradeStat={handleUpgradeStat}
+            onEquipRelic={handleEquipRelic}
+            onUnlockPerk={handleUnlockPerk}
+            onTogglePerk={handleTogglePerk}
+            onToggleCharm={handleToggleCharm}
+            onUnlockSkillNode={handleUnlockSkillNode}
+            onBuySkillPoint={handleBuySkillPoint}
+            onOpenBossRush={() => setBossRushModalOpen(true)}
+            onUnlockSkin={handleUnlockSkin}
+            onEquipSkin={handleEquipSkin}
+            onEquipSwordSkin={handleEquipSwordSkin}
+            onClaimQuest={handleClaimQuest}
+            onFastTravel={handleRespawnAtShrine}
+            onOpenMap={() => openMap('SHRINE')}
+            onOpenDifficulty={() => setDiffModalMode('change')}
+            onOpenLanguage={() => setLangModalOpen(true)}
+            onToggleTouch={toggleTouchControls}
+            onResumeWorld={handleResumeFromShrine}
+            onBackTitle={handleQuitToTitle}
+          />
+        </div>
+      )}
+
+      {/* ACTIVE WORLD / COMBAT HUD & TOUCH CONTROLS */}
+      {screen === 'FIGHTING' && hud && (
+        <>
+          <BossHud
+            hud={hud}
+            lang={lang}
+            embers={save.embers}
+            muted={save.muted}
+            touchActive={touchActive}
+            orientationMode={orientationMode}
+            isFullscreen={isFullscreen}
+            onToggleMute={toggleMute}
+            onToggleTouch={toggleTouchControls}
+            onCycleOrientation={handleCycleOrientation}
+            onToggleFullscreen={handleToggleFullscreen}
+            onOpenMap={() => openMap('FIGHTING')}
+            onPause={() => {
+              engineRef.current?.setPaused(true);
+              setScreen('PAUSED');
+            }}
+          />
+          <TouchControls
+            visible={
+              touchActive &&
+              (!hud.deathLifecycle || hud.deathLifecycle === 'alive') &&
+              hud.hp > 0 &&
+              !mapOpenFrom &&
+              !diffModalMode &&
+              !langModalOpen &&
+              !wardrobeOpen &&
+              !loadoutOpen &&
+              !bossRushModalOpen &&
+              !ngPlusModalOpen &&
+              !passcodeModalOpen &&
+              !adminModalOpen
+            }
+            lang={lang}
+            flasks={hud.flasks}
+            maxFlasks={hud.maxFlasks}
+            parryAlert={hud.bossParryWindow}
+            riposteReady={hud.bossCanRiposte}
+            lowStamina={hud.lowStamina}
+            dashReady={hud.dashReady}
+            focus={hud.focus}
+            unlockedAbilities={hud.unlockedAbilities}
+            unlockedSpells={hud.unlockedSpells}
+            spellCooldowns={hud.spellCooldowns}
+            interactPrompt={hud.interactPrompt}
+            onMove={(x, y) => engineRef.current?.setInput({ moveX: x, moveY: y })}
+            onAction={(a) => {
+              if (a === 'jump') {
+                engineRef.current?.setInput({ jumpHeld: true });
+              }
+              engineRef.current?.triggerAction(a);
+            }}
+            onGuardChange={(held) => engineRef.current?.setInput({ guardHeld: held })}
+            onCrawlChange={(held) => engineRef.current?.setInput({ crawlHeld: held })}
+            onJumpRelease={() => engineRef.current?.setInput({ jumpHeld: false })}
+            isHeadbuttOnly={hud.isHeadbuttOnly}
+            isKickGas={hud.isKickGas}
+            isBoxing={hud.isBoxing}
+            knuckleCounterReady={hud.knuckleCounterReady}
+            gasCooldownPct={hud.gasCooldownPct}
+          />
+        </>
+      )}
+
+      {/* LORE STELE OVERLAY */}
+      {screen === 'LORE' && activeLore && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 backdrop-blur-sm p-5">
+          <div className="w-full max-w-md obsidian-panel animate-panel-enter p-6 sm:p-7 flex flex-col gap-4 text-center">
+            <div className="flex flex-col items-center gap-2">
+              <BookOpen className="h-6 w-6 text-[#e8c682]" />
+              <h2 className="font-display text-lg sm:text-xl font-semibold tracking-[0.08em] text-[#f3ece0]">
+                {activeLore.title}
+              </h2>
+            </div>
+            <div className="editorial-divider" />
+            <p className="text-sm text-[#d9d0c1] leading-relaxed italic py-2">
+              {activeLore.text}
+            </p>
+            <div className="editorial-divider" />
+            <button
+              type="button"
+              onClick={handleCloseLore}
+              className="min-h-[44px] w-full obsidian-btn-primary font-display text-sm font-semibold tracking-[0.12em]"
+            >
+              {t.close}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* PAUSE OVERLAY */}
+      {screen === 'PAUSED' && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 backdrop-blur-sm px-5">
+          <div className="w-full max-w-sm obsidian-panel animate-panel-enter p-6 flex flex-col gap-4 text-center max-h-[92dvh] overflow-y-auto no-scrollbar">
+            <div>
+              <h2 className="font-display text-2xl font-semibold tracking-[0.18em] text-[#f3ece0]">
+                {t.paused}
+              </h2>
+              {hud && (
+                <p className="text-xs text-[#a89f91] mt-1 font-mono-num">
+                  {hud.roomName} · {getTierName(lang, hud.regionTier)} · {completionPct}%
+                </p>
+              )}
+              <div className="editorial-divider mt-3" />
+            </div>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={resumeFight}
+                className="min-h-[46px] w-full obsidian-btn-primary text-sm font-medium flex items-center justify-center gap-2"
+              >
+                <Play className="h-4 w-4" />
+                {t.resume}
+              </button>
+              <button
+                type="button"
+                onClick={() => openMap('PAUSED')}
+                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2"
+              >
+                <Compass className="h-4 w-4" />
+                {w.worldMap}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLoadoutOpen(true)}
+                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2"
+              >
+                <Sparkles className="h-4 w-4 text-[#7ce2ff]" />
+                <span>{e.loadoutTab} &amp; {e.skillsTab}</span>
+                {save.skillPoints > 0 && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono-num bg-[#d99b4c] text-[#140e08] font-bold leading-none">
+                    {save.skillPoints}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setWardrobeOpen(true)}
+                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2"
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>{p.wardrobe} &amp; {p.quests}</span>
+                {readyQuestCount > 0 && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono-num bg-[#d99b4c] text-[#140e08] font-bold leading-none">
+                    {readyQuestCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setBossRushModalOpen(true)}
+                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2"
+              >
+                <Swords className="h-4 w-4 text-[#f5c784]" />
+                <span>{e.bossRushBtn}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDiffModalMode('change')}
+                className="min-h-[44px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2"
+              >
+                <Shield className="h-4 w-4" style={{ color: diffCfg.badgeColor }} />
+                {w.difficulty}: {diffLoc.name}
+              </button>
+              <div className="flex flex-col gap-1.5 border border-[#c69a52]/18 bg-[#0e0c0a]/70 p-2.5 text-start">
+                <span className="text-[11px] text-[#a89f91] px-0.5">{v.orientation}</span>
+                <div className="grid grid-cols-3 gap-1">
+                  {(['auto', 'landscape', 'portrait'] as OrientationMode[]).map((mode) => {
+                    const active = orientationMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => handleSetOrientation(mode)}
+                        className={`min-h-[34px] px-1.5 text-[11px] border transition-colors flex items-center justify-center gap-1 ${
+                          active
+                            ? 'border-[#d99b4c]/85 bg-[#2a1f14] text-[#f5d29c]'
+                            : 'border-[#3f372e]/70 bg-[#110f0d] text-[#b8ae9f] hover:border-[#6e604f]'
+                        }`}
+                      >
+                        {mode === 'landscape' ? (
+                          <RectangleHorizontal className="h-3 w-3 shrink-0" />
+                        ) : mode === 'portrait' ? (
+                          <RectangleVertical className="h-3 w-3 shrink-0" />
+                        ) : (
+                          <RotateCw className="h-3 w-3 shrink-0" />
+                        )}
+                        <span className="truncate">{getOrientationLabel(lang, mode)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleFullscreen}
+                className="min-h-[42px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="h-4 w-4 text-[#f5c784]" />
+                ) : (
+                  <Maximize2 className="h-4 w-4" />
+                )}
+                {isFullscreen ? v.exitFullscreen : v.fullscreen}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLangModalOpen(true)}
+                className="min-h-[42px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2"
+              >
+                <Globe className="h-4 w-4" />
+                {t.language}: {langMeta.nativeName}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRespawnAtShrine(save.lastShrineId)}
+                className="min-h-[42px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2"
+              >
+                <Flame className="h-4 w-4 text-[#f5b971]" />
+                {w.returnLastShrine}
+              </button>
+              <button
+                type="button"
+                onClick={handleQuitToTitle}
+                className="min-h-[40px] w-full bg-transparent hover:bg-[#1e1a16]/60 text-[#a89f91] hover:text-[#e6dfd4] text-sm border border-transparent hover:border-[#6e604f]/40 transition-colors"
+              >
+                {w.quitToTitle}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DEFEAT / RESPAWN MODAL */}
+      {screen === 'DEFEAT' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/84 backdrop-blur-sm p-4 sm:p-5">
+          <div className="w-full max-w-md obsidian-panel-crimson animate-panel-enter p-5 sm:p-8 flex flex-col gap-4 sm:gap-5 text-center max-h-[92dvh] overflow-y-auto no-scrollbar">
+            <div>
+              <h2 className="font-display text-2xl sm:text-4xl font-semibold tracking-[0.16em] text-[#d64538]">
+                {w.youFallenBanner}
+              </h2>
+              <p className="text-xs sm:text-sm text-[#c7b9a8] mt-1.5">
+                {defeatContext?.wasBossFight
+                  ? `${getBossLocalized(lang, defeatContext.bossId).name} · ${getBossLocalized(lang, defeatContext.bossId).title}`
+                  : t.youDied}
+              </p>
+              <div className="editorial-divider mt-3" />
+            </div>
+
+            {lastGuiltDrop && (
+              <div className="flex flex-col items-center justify-center gap-1 text-xs sm:text-sm font-mono-num text-[#7ce2ff] border-y border-[#3d4d57]/70 py-2.5">
+                <div className="inline-flex items-center gap-2">
+                  <Flame className="h-4 w-4 shrink-0" />
+                  <span>
+                    {formatStr(w.guiltDropped, { n: lastGuiltDrop.embers.toLocaleString() })}
+                    {lastGuiltDrop.xp ? ` · ${lastGuiltDrop.xp} XP` : ''}
+                  </span>
+                </div>
+                {shadeLostOnLastDeath && (
+                  <span className="text-[11px] text-[#e07b6c]">{e.shadeLostPrev}</span>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleRespawnAtShrine(save.lastShrineId)}
+                className="min-h-[48px] w-full obsidian-btn-primary font-display text-sm font-semibold tracking-[0.12em] flex items-center justify-center gap-2"
+              >
+                <RotateCcw className="h-4 w-4 shrink-0" />
+                {w.respawnShrine}
+              </button>
+              {defeatContext?.wasBossFight && !hud?.bossRushActive && (
+                <button
+                  type="button"
+                  onClick={handleRetryBossArena}
+                  className="min-h-[46px] w-full obsidian-btn-secondary font-display text-sm font-semibold tracking-[0.1em] flex items-center justify-center gap-2"
+                >
+                  <Swords className="h-4 w-4 shrink-0" />
+                  {w.retryBossArena}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleQuitToTitle}
+                className="min-h-[42px] w-full obsidian-btn-ghost text-sm"
+              >
+                {w.quitToTitle}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* FINAL VICTORY MODAL (after Cinderheart / Boss #30) */}
+      {screen === 'VICTORY' && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/82 backdrop-blur-sm px-5">
+          <div className="w-full max-w-md obsidian-panel animate-panel-enter p-6 sm:p-8 flex flex-col gap-5 text-center">
+            <div>
+              <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-[0.14em] text-[#f5d896]">
+                {w.finalVictoryTitle}
+              </h2>
+              <p className="text-xs sm:text-sm text-[#c5b9a6] mt-2">{w.finalVictorySub}</p>
+            </div>
+
+            <div className="editorial-divider" />
+            <div className="grid grid-cols-3 gap-3 py-1 font-mono-num">
+              <div>
+                <p className="text-[11px] text-[#918779]">{w.progress}</p>
+                <p className="text-base text-[#efe8dc] mt-0.5">{completionPct}%</p>
+              </div>
+              <div>
+                <p className="text-[11px] text-[#918779]">{w.playTime}</p>
+                <p className="text-base text-[#efe8dc] mt-0.5">{formatTime(save.playTimeSec)}</p>
+              </div>
+              <div>
+                <p className="text-[11px] text-[#918779]">{w.difficulty}</p>
+                <p className="text-xs mt-1 font-semibold" style={{ color: diffCfg.badgeColor }}>
+                  {diffLoc.name}
+                  {save.difficultyLockedDown ? ' *' : ''}
+                </p>
+              </div>
+            </div>
+            <div className="editorial-divider" />
+
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={handleContinueWorld}
+                className="min-h-[48px] w-full obsidian-btn-primary font-display text-sm font-semibold tracking-[0.12em]"
+              >
+                {w.continueExploring}
+              </button>
+              <button
+                type="button"
+                onClick={() => setNgPlusModalOpen(true)}
+                className="min-h-[46px] w-full obsidian-btn-secondary font-display text-sm font-semibold tracking-[0.1em] flex items-center justify-center gap-2"
+              >
+                <Flame className="h-4 w-4 text-[#f5b971]" />
+                {formatStr(e.ngPlusBtn, { n: save.ngPlusCycle + 1 })}
+              </button>
+              <button
+                type="button"
+                onClick={() => setBossRushModalOpen(true)}
+                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2"
+              >
+                <Swords className="h-4 w-4 text-[#f5c784]" />
+                {e.bossRushBtn}
+              </button>
+              <button
+                type="button"
+                onClick={handleQuitToTitle}
+                className="min-h-[44px] w-full obsidian-btn-ghost text-sm"
+              >
+                {w.quitToTitle}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Overwrite Confirmation Modal */}
+      {confirmOverwrite && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 backdrop-blur-sm p-5">
+          <div className="w-full max-w-sm obsidian-panel-crimson animate-panel-enter p-6 flex flex-col gap-4 text-center">
+            <h3 className="font-display text-lg font-semibold tracking-wide text-[#f3ece0]">
+              {w.confirmNewGame}
+            </h3>
+            <p className="text-xs text-[#bfb3a0] leading-relaxed">{w.confirmNewGameDesc}</p>
+            <div className="flex gap-2.5 justify-end">
+              <button
+                type="button"
+                onClick={() => setConfirmOverwrite(false)}
+                className="flex-1 min-h-[42px] text-sm obsidian-btn-ghost"
+              >
+                {w.cancel}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmOverwrite(false);
+                  setDiffModalMode('new_game');
+                }}
+                className="flex-1 min-h-[42px] text-sm font-semibold text-[#fbf5ec] bg-[#9e2c22] hover:bg-[#b8362a] border border-[#e07065]/50 transition-colors"
+              >
+                {w.newGame}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Difficulty Selection Modal */}
+      <DifficultyModal
+        open={diffModalMode !== null}
+        mode={diffModalMode ?? 'new_game'}
+        currentDifficulty={save.difficulty}
+        startingDifficulty={save.startingDifficulty}
+        difficultyLockedDown={save.difficultyLockedDown}
+        lang={lang}
+        onConfirm={handleConfirmDifficulty}
+        onClose={() => setDiffModalMode(null)}
+      />
+
+      {/* World Map Modal */}
+      <WorldMapModal
+        open={mapOpenFrom !== null}
+        save={save}
+        lang={lang}
+        canFastTravel={mapOpenFrom === 'SHRINE'}
+        onFastTravel={(shrineId) => handleRespawnAtShrine(shrineId)}
+        onClose={closeMap}
+      />
+
+      {/* NPC Dialogue, Reforge & Wares Modal */}
+      <NpcDialogueModal
+        open={screen === 'NPC' && activeNpcId !== null}
+        npcId={activeNpcId}
+        save={save}
+        lang={lang}
+        onForgeNail={handleForgeNail}
+        onBuyWare={handleBuyWare}
+        onClaimNpcQuest={handleClaimNpcQuest}
+        onClose={handleCloseNpcModal}
+      />
+
+      {/* Charms & Skill Tree Modal */}
+      <LoadoutModal
+        open={loadoutOpen}
+        save={save}
+        lang={lang}
+        onToggleCharm={handleToggleCharm}
+        onUnlockNode={handleUnlockSkillNode}
+        onBuySkillPoint={handleBuySkillPoint}
+        onClose={() => {
+          setLoadoutOpen(false);
+          if (
+            screen === 'FIGHTING' &&
+            !mapOpenFrom &&
+            !diffModalMode &&
+            !langModalOpen &&
+            !wardrobeOpen &&
+            !bossRushModalOpen &&
+            !ngPlusModalOpen &&
+            !passcodeModalOpen &&
+            !adminModalOpen
+          ) {
+            engineRef.current?.setPaused(false);
+          }
+        }}
+      />
+
+      {/* Boss Rush / Pantheon Launcher Modal */}
+      <BossRushModal
+        open={bossRushModalOpen}
+        save={save}
+        lang={lang}
+        onStartRush={handleStartBossRush}
+        onClose={() => setBossRushModalOpen(false)}
+      />
+
+      {/* Boss Rush Victory Modal */}
+      <BossRushVictoryModal
+        open={screen === 'BOSS_RUSH_VICTORY' && rushVictoryInfo !== null}
+        elapsedSec={rushVictoryInfo?.elapsedSec ?? 0}
+        mode={rushVictoryInfo?.mode ?? 'full'}
+        tier={rushVictoryInfo?.tier}
+        ashReward={rushVictoryInfo?.ashReward ?? 0}
+        xpReward={rushVictoryInfo?.xpReward ?? 0}
+        bestSec={save.bossRushBestSec}
+        lang={lang}
+        onRematch={() =>
+          handleStartBossRush(rushVictoryInfo?.mode ?? 'full', rushVictoryInfo?.tier)
+        }
+        onReturnWorld={() => {
+          setRushVictoryInfo(null);
+          enterWorld(saveRef.current, saveRef.current.currentRoomId, true);
+        }}
+      />
+
+      {/* New Game+ Cycle Modal */}
+      <NgPlusModal
+        open={ngPlusModalOpen}
+        nextCycle={save.ngPlusCycle + 1}
+        lang={lang}
+        onConfirm={handleConfirmNgPlus}
+        onClose={() => setNgPlusModalOpen(false)}
+      />
+
+      {/* Anytime Wardrobe & Quests Modal */}
+      <WardrobeModal
+        open={wardrobeOpen}
+        save={save}
+        lang={lang}
+        onUnlockSkin={handleUnlockSkin}
+        onEquipSkin={handleEquipSkin}
+        onEquipSwordSkin={handleEquipSwordSkin}
+        onClaimQuest={handleClaimQuest}
+        onClose={() => {
+          setWardrobeOpen(false);
+          if (
+            screen === 'FIGHTING' &&
+            !mapOpenFrom &&
+            !diffModalMode &&
+            !langModalOpen &&
+            !loadoutOpen &&
+            !bossRushModalOpen &&
+            !ngPlusModalOpen &&
+            !passcodeModalOpen &&
+            !adminModalOpen
+          ) {
+            engineRef.current?.setPaused(false);
+          }
+        }}
+      />
+
+      {/* Hidden Owner Passcode Modal */}
+      <OwnerPasscodeModal
+        open={passcodeModalOpen}
+        lang={lang}
+        onSuccess={handlePasscodeSuccess}
+        onClose={handleClosePasscodeModal}
+      />
+
+      {/* Unlocked Owner Admin Menu */}
+      <OwnerAdminModal
+        open={adminModalOpen}
+        lang={lang}
+        save={save}
+        adminState={adminState}
+        onUnlockAllSkins={handleAdminUnlockAllSkins}
+        onOpenWardrobe={handleAdminOpenWardrobe}
+        onGrantMaxResources={handleAdminGrantMaxResources}
+        onAddLevel={handleAdminAddLevel}
+        onAddXp={handleAdminAddXp}
+        onSetMaxLevel={handleAdminSetMaxLevel}
+        onCompleteAllQuests={handleAdminCompleteAllQuests}
+        onDiscoverAllShrines={handleAdminDiscoverAllShrines}
+        onUnlockMaxBuild={handleAdminUnlockMaxBuild}
+        onToggleUnlockGatesOnTeleport={handleAdminToggleUnlockGatesOnTeleport}
+        onTeleportToZone={handleAdminTeleportToZone}
+        onToggleGodMode={handleAdminToggleGodMode}
+        onToggleOneHitKill={handleAdminToggleOneHitKill}
+        onResetHealPlayer={handleAdminResetHealPlayer}
+        onLockAdmin={handleAdminLockMenu}
+        onClose={handleCloseAdminModal}
+      />
+
+      {/* Dismissible Rotate Hint Banner when forced mode differs from physical rotation */}
+      {orientationMismatch && !rotateHintDismissed && screen === 'FIGHTING' && !mapOpenFrom && !diffModalMode && !langModalOpen && (
+        <div className="pointer-events-none absolute top-[96px] inset-x-3 z-30 flex justify-center">
+          <div className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 border border-[#b58742]/75 bg-[#14100c]/92 text-[11px] sm:text-xs text-[#f5dca8] shadow-xl max-w-sm">
+            <RotateCw className="h-3.5 w-3.5 text-[#f5c784] shrink-0" />
+            <span className="leading-snug">
+              {orientationMode === 'landscape' ? v.rotateToLandscape : v.rotateToPortrait}
+            </span>
+            <button
+              type="button"
+              onClick={() => setRotateHintDismissed(true)}
+              aria-label={v.dismissHint}
+              className="p-0.5 text-[#bfb3a0] hover:text-white shrink-0"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen blocked / viewport toast */}
+      {viewportToast && (
+        <div className="pointer-events-none fixed bottom-20 inset-x-4 z-[60] flex justify-center">
+          <div className="pointer-events-auto flex items-center gap-2 px-4 py-2.5 border border-[#c98b3f]/80 bg-[#17120d]/95 text-xs text-[#f7e2bd] shadow-2xl max-w-md text-center">
+            <span>{viewportToast}</span>
+            <button
+              type="button"
+              onClick={() => setViewportToast(null)}
+              aria-label={v.dismissHint}
+              className="p-0.5 text-[#bfb3a0] hover:text-white shrink-0"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Global Language Switcher Modal */}
+      <LanguageSwitcherModal
+        open={langModalOpen}
+        currentLang={lang}
+        onSelect={handleSelectLanguage}
+        onClose={() => setLangModalOpen(false)}
+      />
+      </div>
+    </div>
+  );
+}
