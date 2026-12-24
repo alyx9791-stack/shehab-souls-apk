@@ -29,6 +29,69 @@ jobs:
           node -e "const fs = require('fs'); fs.writeFileSync('capacitor.config.json', JSON.stringify({ appId: 'com.shehab.souls', appName: 'Shehab Souls', webDir: 'dist' }, null, 2));"
           npx cap add android
           npx cap sync android
+      - name: Generate Android App Icons
+        run: |
+          python3 -m pip install -q pillow
+          python3 - << 'EOF'
+          from PIL import Image
+          import glob, os
+
+          candidates = [
+              "public/icon.png",
+              "public/icon.jpg",
+              "public/icon.jpeg",
+              "public/icon.webp",
+              "icon.png",
+              "icon.jpg",
+              "icon.jpeg",
+              "icon.webp",
+          ]
+          src = next((p for p in candidates if os.path.exists(p)), None)
+
+          if not src:
+              ignored_prefixes = ("android/", "node_modules/", ".git/", ".github/")
+              files = []
+              for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp"):
+                  for path in glob.glob(f"**/{ext}", recursive=True):
+                      norm = path.replace("\\", "/")
+                      if not norm.startswith(ignored_prefixes):
+                          files.append(norm)
+              files.sort(key=lambda p: os.path.getsize(p), reverse=True)
+              src = files[0] if files else None
+
+          if not src:
+              raise FileNotFoundError("لم يتم العثور على صورة الأيقونة في المستودع.")
+
+          print("Using icon source:", src)
+
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+
+          img = Image.open(src).convert("RGBA")
+          w, h = img.size
+          side = min(w, h)
+          left = (w - side) // 2
+          top = (h - side) // 2
+          cropped = img.crop((left, top, left + side, top + side))
+
+          inner_size = int(side * 0.88)
+          inner = cropped.resize((inner_size, inner_size), Image.Resampling.LANCZOS)
+          canvas = Image.new("RGBA", (side, side), (15, 15, 18, 255))
+          offset = ((side - inner_size) // 2, (side - inner_size) // 2)
+          canvas.paste(inner, offset, inner)
+
+          for folder, size in sizes.items():
+              out_dir = f"android/app/src/main/res/{folder}"
+              os.makedirs(out_dir, exist_ok=True)
+              resized = canvas.resize((size, size), Image.Resampling.LANCZOS)
+              for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
+                  resized.save(os.path.join(out_dir, name))
+          EOF
       - name: Build Debug APK
         run: |
           cd android
