@@ -20,7 +20,7 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Install & Build Web Apk
+      - name: Install & Build Web App
         run: |
           npm install --legacy-peer-deps
           npm run build
