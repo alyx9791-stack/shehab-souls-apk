@@ -21,12 +21,21 @@ jobs:
         run: |
           npm install --legacy-peer-deps
           npm run build
-      - name: Setup Capacitor & Sync Android
+      -       - name: Setup Capacitor & Sync Android
         run: |
           npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
           npx cap init "Shehab Souls" "com.shehab.souls" --web-dir=dist
+          rm -f capacitor.config.ts
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.shehab.souls",
+            "appName": "Shehab Souls",
+            "webDir": "dist"
+          }
+          EOF
           npx cap add android
           npx cap sync android
+
       - name: Build Debug APK
         run: |
           cd android
