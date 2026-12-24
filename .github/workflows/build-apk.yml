@@ -21,8 +21,9 @@ jobs:
           java-version: '17'
 
       - name: Install & Build Web App
+              - name: Install & Build Web App
         run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm install --legacy-peer-deps
           npm run build
 
       - name: Setup Capacitor & Sync Android
