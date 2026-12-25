@@ -27,6 +27,14 @@ import {
   isKickGasSkin,
 } from './progression';
 import { drawCharacterHelm, drawHeldBlade, drawWorldChest } from './skinRenderer';
+import type {
+  BossEventMessage,
+  BossHazardSync,
+  BossHitMessage,
+  BossSyncState,
+  PeerAction,
+  PeerPlayerState,
+} from '../services/rooms';
 import {
   ActiveBuff,
   AshSpellId,
@@ -47,6 +55,7 @@ import {
   getPlayerMaxHp,
   getPlayerMaxStamina,
   getPlayerStaminaRegen,
+  GraphicsQualityId,
   GuiltEffigy,
   HudSnapshot,
   KeyId,
@@ -737,8 +746,36 @@ export class SoulsEngine {
   private deathCamZoomBoost = 0;
   private deathDesaturate = 0;
   private deathDissolveEmitAccum = 0;
+  private deathFrameRendered = false;
+  private deathRenderDirty = false;
+  private lastDeadRenderTs = 0;
   private lastDeathWasBoss = false;
   private lastDeathRoomId: string | null = null;
+  private remotePeers = new Map<
+    string,
+    {
+      state: PeerPlayerState;
+      renderX: number;
+      renderY: number;
+      runPhase: number;
+    }
+  >();
+  private coopRole: 'solo' | 'host' | 'guest' = 'solo';
+  private coopCallbacks: {
+    onBossEvent?: (ev: Omit<BossEventMessage, 'seq'>) => void;
+    onBossHit?: (hit: BossHitMessage) => void;
+    onBossStateImmediate?: (boss: BossSyncState | null) => void;
+  } = {};
+  private remoteBossTarget: BossSyncState | null = null;
+  private remoteVictoryRoomId: string | null = null;
+  private seenBossHitIds = new Set<string>();
+  private hitRemoteHazardIds = new Set<number>();
+  private remotePoolCooldowns = new Map<number, number>();
+  private remoteAttackKey = '';
+  private remoteAttackGlintPlayed = false;
+  private remoteAttackVfxShown = false;
+  private remoteAttackHitApplied = false;
+  private localHitSeq = 0;
   private adminGodMode = false;
   private adminOneHitKill = false;
   private headbuttRamHitIds = new Set<string>();
@@ -836,27 +873,599 @@ export class SoulsEngine {
     this.seedAmbientAsh();
   }
 
+  private getGraphicsQuality(): GraphicsQualityId {
+    return this.save?.graphicsQuality ?? 'medium';
+  }
+
   public resize(): void {
     const rect = this.canvas.getBoundingClientRect();
     this.viewW = Math.max(320, rect.width || window.innerWidth);
     this.viewH = Math.max(240, rect.height || window.innerHeight);
-    const gq = this.save.graphicsQuality;
-    this.dpr = gq === 'low' ? 1 : gq === 'medium' ? 1.5 : Math.min(window.devicePixelRatio || 1, 2);
+    const gq = this.getGraphicsQuality();
+    const nativeDpr = window.devicePixelRatio || 1;
+    this.dpr = gq === 'low' ? 1 : gq === 'medium' ? Math.min(nativeDpr, 1.5) : Math.min(nativeDpr, 2.5);
     this.canvas.width = Math.round(this.viewW * this.dpr);
     this.canvas.height = Math.round(this.viewH * this.dpr);
+    if (this.deathLifecycle === 'dead') {
+      this.deathRenderDirty = true;
+    }
   }
 
   private getMaxParticles(): number {
-    const gq = this.save.graphicsQuality;
-    return gq === 'low' ? 75 : gq === 'medium' ? 130 : 220;
+    const gq = this.getGraphicsQuality();
+    return gq === 'low' ? 48 : gq === 'medium' ? 130 : 260;
+  }
+
+  public getLocalSyncState(): {
+    roomId: string;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    facing: 1 | -1;
+    action: PeerAction;
+    hp: number;
+    maxHp: number;
+    skin: string;
+  } | null {
+    if (!this.player) return null;
+    const p = this.player;
+    const isDead =
+      p.state === 'dead' || this.deathLifecycle === 'dying' || this.deathLifecycle === 'dead';
+    let action: PeerAction = 'idle';
+    if (isDead) {
+      action = 'dead';
+    } else if (p.state === 'heal') {
+      action = 'heal';
+    } else if (p.state === 'dash' || p.state === 'slide') {
+      action = 'dash';
+    } else if (p.state === 'attack' || p.state === 'heavy' || p.state === 'riposte' || p.state === 'slam') {
+      action = 'attack';
+    } else if (!p.grounded) {
+      action = 'jump';
+    } else if (Math.abs(p.vx) > 26) {
+      action = 'run';
+    }
+    return {
+      roomId: this.currentRoom.id,
+      x: p.x,
+      y: p.y,
+      vx: p.vx,
+      vy: p.vy,
+      facing: p.facingDir,
+      action,
+      hp: Math.max(0, Math.round(p.hp)),
+      maxHp: Math.max(1, Math.round(p.maxHp)),
+      skin: this.save.equippedSkin,
+    };
+  }
+
+  public setRemotePeers(peers: PeerPlayerState[]): void {
+    const aliveIds = new Set<string>();
+    for (const peer of peers) {
+      aliveIds.add(peer.playerId);
+      const existing = this.remotePeers.get(peer.playerId);
+      if (!existing) {
+        this.remotePeers.set(peer.playerId, {
+          state: peer,
+          renderX: peer.x,
+          renderY: peer.y,
+          runPhase: 0,
+        });
+      } else {
+        const jumpedFar =
+          existing.state.roomId !== peer.roomId ||
+          Math.hypot(peer.x - existing.renderX, peer.y - existing.renderY) > 320;
+        existing.state = peer;
+        if (jumpedFar) {
+          existing.renderX = peer.x;
+          existing.renderY = peer.y;
+        }
+      }
+    }
+    for (const id of this.remotePeers.keys()) {
+      if (!aliveIds.has(id)) {
+        this.remotePeers.delete(id);
+      }
+    }
+    if (this.deathLifecycle === 'dead') {
+      this.deathRenderDirty = true;
+    }
+  }
+
+  public setCoopRole(role: 'solo' | 'host' | 'guest'): void {
+    if (this.coopRole === role) return;
+    this.coopRole = role;
+    if (role !== 'guest') {
+      this.remoteBossTarget = null;
+      this.hitRemoteHazardIds.clear();
+      this.remotePoolCooldowns.clear();
+      this.remoteAttackKey = '';
+    }
+  }
+
+  public setCoopCallbacks(cbs: {
+    onBossEvent?: (ev: Omit<BossEventMessage, 'seq'>) => void;
+    onBossHit?: (hit: BossHitMessage) => void;
+    onBossStateImmediate?: (boss: BossSyncState | null) => void;
+  }): void {
+    this.coopCallbacks = cbs;
+  }
+
+  private nextHitId(prefix = 'h'): string {
+    this.localHitSeq += 1;
+    return `${prefix}_${Date.now().toString(36)}_${this.localHitSeq}_${Math.random().toString(36).slice(2, 6)}`;
+  }
+
+  private recordSeenHitId(hitId: string): boolean {
+    if (this.seenBossHitIds.has(hitId)) return false;
+    this.seenBossHitIds.add(hitId);
+    if (this.seenBossHitIds.size > 400) {
+      const oldest = this.seenBossHitIds.values().next().value;
+      if (oldest) this.seenBossHitIds.delete(oldest);
+    }
+    return true;
+  }
+
+  private getPrimaryBossTarget(): { x: number; y: number } {
+    const localAlive = this.deathLifecycle === 'alive' && this.player.state !== 'dead' && this.player.hp > 0;
+    let bestX = this.player.x;
+    let bestY = this.player.y;
+    let bestDist = localAlive ? Math.abs(this.player.x - this.boss.x) : Number.POSITIVE_INFINITY;
+
+    if (this.coopRole === 'host' && this.remotePeers.size > 0 && this.currentRoom) {
+      for (const entry of this.remotePeers.values()) {
+        const p = entry.state;
+        if (p.roomId !== this.currentRoom.id) continue;
+        if (p.action === 'dead' || p.hp <= 0) continue;
+        const d = Math.abs(entry.renderX - this.boss.x);
+        if (d < bestDist) {
+          bestDist = d;
+          bestX = entry.renderX;
+          bestY = entry.renderY;
+        }
+      }
+    }
+    return { x: bestX, y: bestY };
+  }
+
+  private hasAnyAliveFighterInRoom(): boolean {
+    if (this.player.state !== 'dead' && this.deathLifecycle === 'alive') return true;
+    if (this.coopRole === 'host' && this.currentRoom) {
+      for (const entry of this.remotePeers.values()) {
+        const p = entry.state;
+        if (p.roomId === this.currentRoom.id && p.action !== 'dead' && p.hp > 0) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  public getBossSyncState(): BossSyncState | null {
+    if (!this.boss || !this.currentRoom) return null;
+    const b = this.boss;
+    const hasLiveBoss = this.bossActive || (Boolean(this.currentRoom.bossId) && !b.dead);
+    if (!hasLiveBoss) return null;
+    const atk = b.attack;
+    const hazards: BossHazardSync[] = this.hazards.slice(0, 16).map((h) => ({
+      id: h.id,
+      kind: h.kind,
+      x: h.x,
+      y: h.y,
+      vx: h.vx,
+      vy: h.vy,
+      w: h.w,
+      h: h.h,
+      radius: h.radius,
+      maxRadius: h.maxRadius,
+      life: h.life,
+      maxLife: h.maxLife,
+      warmup: h.warmup,
+      damage: h.damage,
+      color: h.color,
+      pogoable: h.pogoable,
+    }));
+    return {
+      roomId: this.currentRoom.id,
+      bossId: b.def.id,
+      active: this.bossActive,
+      dead: b.dead,
+      hp: Math.max(0, Math.round(b.hp)),
+      maxHp: Math.max(1, Math.round(b.maxHp)),
+      posture: Math.max(0, Math.round(b.posture)),
+      maxPosture: Math.max(1, Math.round(b.maxPosture)),
+      phase: b.phase,
+      phaseTransitioning: b.phaseTransitioning,
+      staggered: b.staggerTimer > 0,
+      fainted: b.faintTimer > 0,
+      dazePct: clamp(b.daze / Math.max(1, b.maxDaze), 0, 1),
+      x: b.x,
+      y: b.y,
+      vx: b.vx,
+      vy: b.vy,
+      facing: b.facingDir,
+      hitFlash: b.hitFlash,
+      attack: atk
+        ? {
+            type: atk.type,
+            phase: atk.phase,
+            timer: atk.timer,
+            windup: atk.windup,
+            active: atk.active,
+            recover: atk.recover,
+            facingDir: atk.facingDir,
+            rangeX: atk.rangeX,
+            rangeY: atk.rangeY,
+            innerRadius: atk.innerRadius,
+            damage: atk.damage,
+            parryable: atk.parryable,
+            unblockable: atk.unblockable,
+            counterHint: atk.counterHint,
+          }
+        : null,
+      hazards,
+    };
+  }
+
+  /** Guest receives authoritative host boss snapshot and force-syncs boss entity & HUD bar. */
+  public applyRemoteBossState(snap: BossSyncState | null): void {
+    if (this.coopRole !== 'guest') return;
+    if (!snap) {
+      this.remoteBossTarget = null;
+      return;
+    }
+    this.remoteBossTarget = snap;
+    if (!this.currentRoom || snap.roomId !== this.currentRoom.id) return;
+
+    const validBossId = snap.bossId as BossId;
+    if (!this.boss || this.boss.def.id !== validBossId) {
+      this.spawnBossForRoom(validBossId, snap.x, false);
+    }
+
+    const b = this.boss;
+    const wasActive = this.bossActive;
+    const wasDead = b.dead;
+    b.maxHp = Math.max(1, snap.maxHp);
+    if (snap.hp < b.hp) {
+      b.hitFlash = Math.max(b.hitFlash, 0.85);
+    }
+    b.hp = clamp(snap.hp, 0, b.maxHp);
+    b.posture = clamp(snap.posture, 0, Math.max(1, snap.maxPosture));
+    b.maxPosture = Math.max(1, snap.maxPosture);
+    b.phase = snap.phase;
+    b.phaseTransitioning = snap.phaseTransitioning;
+    b.staggerTimer = snap.staggered ? Math.max(b.staggerTimer, 0.4) : 0;
+    b.faintTimer = snap.fainted ? Math.max(b.faintTimer, 0.4) : 0;
+    b.daze = snap.dazePct * b.maxDaze;
+    b.facingDir = snap.facing;
+    b.vx = snap.vx;
+    b.vy = snap.vy;
+    b.dead = snap.dead;
+    this.bossActive = snap.active && !snap.dead;
+
+    const isDeadModalOpen = this.deathLifecycle === 'dead';
+    if (!wasActive && this.bossActive && !isDeadModalOpen) {
+      this.remoteVictoryRoomId = null;
+      const def = getBossById(validBossId);
+      this.bossBanner = {
+        kind: 'intro',
+        bossId: def.id,
+        tone: def.arenaTheme === 'frost' ? 'silver' : 'amber',
+      };
+      this.bossBannerTimer = 2.0;
+    }
+
+    if (snap.attack) {
+      const atkKey = `${snap.attack.type}:${snap.attack.windup}:${snap.attack.recover}`;
+      if (atkKey !== this.remoteAttackKey || snap.attack.phase === 'windup' && snap.attack.timer < 0.14) {
+        if (atkKey !== this.remoteAttackKey || !this.remoteAttackVfxShown || snap.attack.phase === 'windup') {
+          if (atkKey !== this.remoteAttackKey || this.remoteAttackVfxShown) {
+            this.remoteAttackKey = atkKey;
+            this.remoteAttackGlintPlayed = false;
+            this.remoteAttackVfxShown = false;
+            this.remoteAttackHitApplied = false;
+          }
+        }
+      }
+
+      if (snap.attack.phase === 'windup' && !isDeadModalOpen) {
+        this.bossUnblockableWarning = Boolean(snap.attack.unblockable);
+        this.bossCounterHint = snap.attack.counterHint;
+        if (!this.remoteAttackGlintPlayed && snap.attack.timer >= Math.max(0, snap.attack.windup - 0.35)) {
+          if (snap.attack.unblockable) {
+            this.remoteAttackGlintPlayed = true;
+            soundEngine.playBlock();
+            this.addShake(4, 0.16);
+            this.spawnSparks(b.x, b.y - b.h * 0.9, 14, '#ef4444', 70, 240, 80);
+          } else if (snap.attack.parryable) {
+            this.remoteAttackGlintPlayed = true;
+            soundEngine.playParryGlint();
+          }
+        }
+      } else {
+        this.bossUnblockableWarning = false;
+        this.bossCounterHint = undefined;
+      }
+
+      b.attack = {
+        type: snap.attack.type as BossMoveId,
+        phase: snap.attack.phase,
+        timer: snap.attack.timer,
+        windup: snap.attack.windup,
+        active: snap.attack.active,
+        recover: snap.attack.recover,
+        facingDir: snap.attack.facingDir,
+        rangeX: snap.attack.rangeX,
+        rangeY: snap.attack.rangeY,
+        innerRadius: snap.attack.innerRadius,
+        damage: snap.attack.damage,
+        parryable: snap.attack.parryable,
+        unblockable: snap.attack.unblockable,
+        counterHint: snap.attack.counterHint,
+        hitApplied: this.remoteAttackHitApplied,
+        glintPlayed: this.remoteAttackGlintPlayed,
+        comboLeft: 0,
+        targetX: snap.x,
+        targetY: snap.y,
+        dashVx: snap.vx,
+        beamAngle: snap.attack.facingDir === 1 ? 0 : Math.PI,
+        sweepDir: snap.attack.facingDir,
+        spawnedSub: true,
+        jumpApplied: true,
+      };
+
+      // Mirror active melee slash VFX & local collision check once per attack on Guest
+      if (snap.attack.phase === 'active' && !snap.dead && !isDeadModalOpen) {
+        if (!this.remoteAttackVfxShown) {
+          this.remoteAttackVfxShown = true;
+          this.playRemoteBossAttackVfx(b.attack);
+        }
+        if (!this.remoteAttackHitApplied) {
+          this.checkRemoteBossMeleeHitGuest(b.attack);
+        }
+      }
+    } else {
+      b.attack = null;
+      this.remoteAttackKey = '';
+      this.remoteAttackGlintPlayed = false;
+      this.remoteAttackVfxShown = false;
+      this.remoteAttackHitApplied = false;
+      this.bossUnblockableWarning = false;
+      this.bossCounterHint = undefined;
+    }
+
+    // Mirror host projectiles/hazards accurately while preserving per-hazard hit state on Guest
+    const activeIds = new Set<number>();
+    if (snap.hazards.length === 0) {
+      this.hazards = [];
+      this.hitRemoteHazardIds.clear();
+      this.remotePoolCooldowns.clear();
+    } else {
+      this.hazards = snap.hazards.map((hz) => {
+        activeIds.add(hz.id);
+        return {
+          id: hz.id,
+          kind: hz.kind,
+          x: hz.x,
+          y: hz.y,
+          vx: hz.vx,
+          vy: hz.vy,
+          w: hz.w,
+          h: hz.h,
+          radius: hz.radius,
+          maxRadius: hz.maxRadius,
+          life: Math.max(0.05, hz.life),
+          maxLife: Math.max(0.05, hz.maxLife),
+          warmup: hz.warmup,
+          tickCooldown: this.remotePoolCooldowns.get(hz.id) ?? 0,
+          damage: hz.damage,
+          color: hz.color,
+          hitPlayer: this.hitRemoteHazardIds.has(hz.id),
+          pogoable: hz.pogoable,
+        };
+      });
+      for (const id of this.hitRemoteHazardIds) {
+        if (!activeIds.has(id)) this.hitRemoteHazardIds.delete(id);
+      }
+      for (const id of this.remotePoolCooldowns.keys()) {
+        if (!activeIds.has(id)) this.remotePoolCooldowns.delete(id);
+      }
+    }
+
+    if (Math.hypot(snap.x - b.x, snap.y - b.y) > 260) {
+      b.x = snap.x;
+      b.y = snap.y;
+    }
+
+    if (isDeadModalOpen) {
+      this.deathRenderDirty = true;
+    }
+
+    // Fallback defeat sync in case discrete boss_defeated SSE arrived out of order or was missed
+    if (!isDeadModalOpen && snap.dead && !wasDead && this.remoteVictoryRoomId !== this.currentRoom.id) {
+      this.remoteVictoryRoomId = this.currentRoom.id;
+      this.handleBossDefeat(true);
+    }
+  }
+
+  private playRemoteBossAttackVfx(atk: BossAttack): void {
+    const b = this.boss;
+    const dir = atk.facingDir;
+    const fxColor = b.def.particleColor;
+    if (
+      atk.type === 'cleave' ||
+      atk.type === 'triple_combo' ||
+      atk.type === 'blink_strike' ||
+      atk.type === 'fist_slam' ||
+      atk.type === 'chain_cleave'
+    ) {
+      soundEngine.playSwing(true);
+      this.slashes.push({
+        x: b.x + dir * (b.w * 0.45),
+        y: b.y - b.h * 0.48,
+        facingDir: dir,
+        dir: 'boss_arc',
+        radius: atk.rangeX * 0.78,
+        life: 0.24,
+        maxLife: 0.24,
+        color: b.phase === 2 || atk.type === 'chain_cleave' ? b.def.accentHex : '#e6dfd4',
+        coreColor: '#ffffff',
+      });
+    } else if (atk.type === 'flurry') {
+      soundEngine.playSwing(true);
+      this.slashes.push({
+        x: b.x,
+        y: b.y - b.h * 0.5,
+        facingDir: dir,
+        dir: 'boss_ring',
+        radius: atk.rangeX,
+        life: 0.25,
+        maxLife: 0.25,
+        color: fxColor,
+        coreColor: '#ffffff',
+      });
+    } else if (atk.type === 'supernova' || atk.type === 'abyss_vortex') {
+      soundEngine.playBossSlam();
+      this.addShake(12, 0.3);
+      this.spawnSparks(b.x, b.y - b.h * 0.5, 32, b.def.accentHex, 110, 320);
+    }
+  }
+
+  private checkRemoteBossMeleeHitGuest(atk: BossAttack): void {
+    const b = this.boss;
+    const dir = atk.facingDir;
+    let hit = false;
+
+    if (
+      atk.type === 'cleave' ||
+      atk.type === 'triple_combo' ||
+      atk.type === 'blink_strike' ||
+      atk.type === 'fist_slam' ||
+      atk.type === 'chain_cleave'
+    ) {
+      const hx = dir === 1 ? b.x - 10 : b.x + 10 - atk.rangeX;
+      const hy = b.y - atk.rangeY - 8;
+      hit = this.playerOverlapsRect(hx, hy, atk.rangeX, atk.rangeY + 12);
+    } else if (atk.type === 'flurry') {
+      hit = this.playerOverlapsRect(b.x - atk.rangeX, b.y - b.h - 28, atk.rangeX * 2, b.h + 40);
+    } else if (atk.type === 'charge' || atk.type === 'lunge' || atk.type === 'triple_lunge') {
+      hit = this.playerOverlapsRect(b.x - b.w * 0.56, b.y - b.h, b.w * 1.12, b.h);
+    } else if (atk.type === 'supernova') {
+      const dx = Math.abs(this.player.x - b.x);
+      hit = dx >= atk.innerRadius && dx <= atk.rangeX;
+    } else if (atk.type === 'abyss_vortex') {
+      hit =
+        Math.abs(this.player.x - b.x) <= atk.rangeX &&
+        Math.abs(this.player.y - 26 - (b.y - b.h * 0.5)) <= 130;
+    }
+
+    if (hit) {
+      this.remoteAttackHitApplied = true;
+      atk.hitApplied = true;
+      this.resolveBossHitPlayer(atk.damage, atk.parryable, dir, atk.unblockable, atk.counterHint);
+    }
+  }
+
+  /** Guest applies discrete authoritative boss events (spawn, phase, attack, stagger, defeated, reset). */
+  public applyRemoteBossEvent(ev: BossEventMessage): void {
+    if (this.coopRole !== 'guest') return;
+    if (ev.boss) {
+      this.applyRemoteBossState(ev.boss);
+    }
+    if (!this.currentRoom || ev.roomId !== this.currentRoom.id) return;
+
+    const isDeadModalOpen = this.deathLifecycle === 'dead';
+    if (isDeadModalOpen) {
+      this.deathRenderDirty = true;
+    }
+
+    if (ev.kind === 'boss_phase' && ev.phase === 2 && this.boss && !this.boss.dead) {
+      this.boss.phase = 2;
+      if (!isDeadModalOpen) {
+        soundEngine.playPhaseTransition();
+        this.addShake(12, 0.55);
+        this.flashScreen(this.boss.def.accentHex, 0.24);
+        this.bossBanner = {
+          kind: 'phase2',
+          bossId: this.boss.def.id,
+          tone: this.boss.def.arenaTheme === 'frost' ? 'silver' : 'crimson',
+        };
+        this.bossBannerTimer = 2.3;
+        this.spawnSparks(this.boss.x, this.boss.y - this.boss.h * 0.5, 36, this.boss.def.accentHex, 110, 340);
+      }
+    } else if (ev.kind === 'boss_stagger' && this.boss && !this.boss.dead) {
+      this.boss.staggerTimer = 3.9;
+      this.boss.attack = null;
+      if (!isDeadModalOpen) {
+        soundEngine.playStagger();
+        this.addShake(10, 0.24, 0, 1);
+        this.spawnShockRing(this.boss.x, this.boss.y - this.boss.h * 0.45, 132, '#fbbf24', 6, 0.36);
+        this.spawnSparks(this.boss.x, this.boss.y - this.boss.h * 0.5, 28, '#fbbf24', 100, 300, 120);
+        this.pushNote('note_staggered', 'amber');
+      }
+    } else if (ev.kind === 'boss_defeated' && this.boss) {
+      if (isDeadModalOpen || this.remoteVictoryRoomId === this.currentRoom.id) return;
+      this.remoteVictoryRoomId = this.currentRoom.id;
+      this.boss.hp = 0;
+      this.handleBossDefeat(true);
+    } else if (ev.kind === 'boss_reset') {
+      this.remoteBossTarget = null;
+      this.bossActive = false;
+      this.hazards = [];
+      this.hitRemoteHazardIds.clear();
+      this.remotePoolCooldowns.clear();
+    }
+  }
+
+  /** Applies deduplicated incoming boss hit: Host mutates authoritative HP; Guest renders peer hit VFX. */
+  public applyRemoteBossHit(hit: BossHitMessage): void {
+    if (!this.boss || !this.bossActive || this.boss.dead) return;
+    if (!this.currentRoom || hit.roomId !== this.currentRoom.id) return;
+    if (this.boss.def.id !== hit.bossId) return;
+    if (!this.recordSeenHitId(hit.hitId)) return;
+
+    if (this.coopRole === 'host') {
+      this.damageBoss(hit.damage, hit.posture, hit.heavy, hit.labelOverride, true);
+    } else if (this.coopRole === 'guest') {
+      const b = this.boss;
+      b.hitFlash = Math.max(b.hitFlash, 0.9);
+      b.squashX = 1.07;
+      b.squashY = 0.93;
+      if (this.deathLifecycle === 'dead') {
+        this.deathRenderDirty = true;
+        return;
+      }
+      this.spawnSparks(b.x, b.y - b.h * 0.45, hit.heavy ? 18 : 11, '#7dd3fc', 90, 260, 160);
+      if (hit.damage > 0) {
+        this.spawnDmgNumber(
+          b.x + (Math.random() - 0.5) * 18,
+          b.y - b.h - 14,
+          hit.labelOverride ? `${hit.damage}!` : `${hit.damage}`,
+          '#7dd3fc',
+          hit.labelOverride ? 1.32 : hit.heavy ? 1.15 : 0.96
+        );
+      }
+    }
   }
 
   public updateSave(save: SaveData): void {
-    const prevGq = this.save.graphicsQuality;
+    const prevGq = this.getGraphicsQuality();
     this.save = save;
     this.relic = save.equippedRelic;
-    if (prevGq !== save.graphicsQuality) {
+    const nextGq = this.getGraphicsQuality();
+    if (prevGq !== nextGq) {
       this.resize();
+      if (nextGq === 'low') {
+        const cap = this.getMaxParticles();
+        if (this.particles.length > cap) {
+          this.particles.length = cap;
+        }
+        this.afterimages = [];
+        this.shakeMag = Math.min(this.shakeMag, 4);
+      } else if (prevGq === 'low') {
+        this.seedAmbientAsh();
+      }
     }
     if (this.player) {
       const nextMaxHp = getPlayerMaxHp(save.stats) + getLevelBonusHp(save.level);
@@ -1032,6 +1641,8 @@ export class SoulsEngine {
     this.loadRoom(room.id, spawnX, GROUND_Y, restoreVitals);
     this.lastRegionTier = room.regionTier;
     this.deathLifecycle = 'alive';
+    this.deathFrameRendered = false;
+    this.deathRenderDirty = false;
     this.paused = false;
     this.running = true;
     this.lastTs = performance.now();
@@ -1044,6 +1655,8 @@ export class SoulsEngine {
   public restoreAtShrine(save: SaveData, shrineId: ShrineId): void {
     this.bossRushActive = false;
     this.deathLifecycle = 'respawning';
+    this.deathFrameRendered = false;
+    this.deathRenderDirty = false;
     this.worldMode = true;
     this.save = save;
     this.relic = save.equippedRelic;
@@ -1150,6 +1763,8 @@ export class SoulsEngine {
 
     this.lastRegionTier = room.regionTier;
     this.deathLifecycle = 'alive';
+    this.deathFrameRendered = false;
+    this.deathRenderDirty = false;
     this.paused = false;
     this.running = true;
     this.transitionState = 'in';
@@ -1173,6 +1788,8 @@ export class SoulsEngine {
   public retryBossArena(save: SaveData, roomId?: string): void {
     this.bossRushActive = false;
     this.deathLifecycle = 'respawning';
+    this.deathFrameRendered = false;
+    this.deathRenderDirty = false;
     this.worldMode = true;
     this.save = save;
     this.relic = save.equippedRelic;
@@ -1210,6 +1827,8 @@ export class SoulsEngine {
   public startFight(bossId: BossId, save: SaveData): void {
     this.bossRushActive = false;
     this.deathLifecycle = 'respawning';
+    this.deathFrameRendered = false;
+    this.deathRenderDirty = false;
     this.worldMode = false;
     this.save = save;
     this.relic = save.equippedRelic;
@@ -1229,6 +1848,8 @@ export class SoulsEngine {
 
   public startBossRush(save: SaveData, mode: 'full' | 'tier', tier?: BossTierId): void {
     this.deathLifecycle = 'respawning';
+    this.deathFrameRendered = false;
+    this.deathRenderDirty = false;
     this.worldMode = false;
     this.bossRushActive = true;
     this.bossRushMode = mode;
@@ -1622,8 +2243,32 @@ export class SoulsEngine {
     }));
     this.playerProjectiles = [];
 
-    // Organic boss activation if undefeated boss occupies this chamber
-    if (room.bossId && !this.save.defeatedBosses.includes(room.bossId)) {
+    this.hitRemoteHazardIds.clear();
+    this.remotePoolCooldowns.clear();
+    this.remoteAttackKey = '';
+    this.remoteAttackGlintPlayed = false;
+    this.remoteAttackVfxShown = false;
+    this.remoteAttackHitApplied = false;
+
+    // Organic boss activation if undefeated boss occupies this chamber (or host has active boss here)
+    const remoteHasLiveBoss =
+      this.coopRole === 'guest' &&
+      this.remoteBossTarget &&
+      this.remoteBossTarget.roomId === room.id &&
+      this.remoteBossTarget.active &&
+      !this.remoteBossTarget.dead;
+
+    if (remoteHasLiveBoss && this.remoteBossTarget) {
+      this.applyRemoteBossState(this.remoteBossTarget);
+      this.elapsedSec = 0;
+      this.playerCombo = 0;
+      this.perfectDodges = 0;
+      this.parriesLanded = 0;
+      this.ripostesLanded = 0;
+      this.damageDealt = 0;
+      this.bossHealedThisFight = false;
+      this.bossTookHitThisFight = false;
+    } else if (this.coopRole !== 'guest' && room.bossId && !this.save.defeatedBosses.includes(room.bossId)) {
       this.spawnBossForRoom(room.bossId, room.bossSpawnX ?? 240);
       this.bossActive = true;
       this.elapsedSec = 0;
@@ -1643,11 +2288,26 @@ export class SoulsEngine {
         };
         this.bossBannerTimer = 2.1;
       }
+      if (this.coopRole === 'host') {
+        this.coopCallbacks.onBossEvent?.({
+          kind: 'boss_spawn',
+          roomId: room.id,
+          bossId: room.bossId,
+          boss: this.getBossSyncState(),
+        });
+      }
     } else {
       // Keep inert dummy boss reference pointing at room theme for palette coherence
       const fallbackBoss = room.bossId ?? 'warden';
       this.spawnBossForRoom(fallbackBoss, room.bossSpawnX ?? 260, true);
       this.bossActive = false;
+      if (this.coopRole === 'host') {
+        this.coopCallbacks.onBossEvent?.({
+          kind: 'boss_reset',
+          roomId: room.id,
+          bossId: '',
+        });
+      }
       this.roomsSinceRegionBanner += 1;
       if (
         !silent &&
@@ -1883,12 +2543,15 @@ export class SoulsEngine {
   }
 
   private seedAmbientAsh(): void {
+    const gq = this.getGraphicsQuality();
+    if (gq === 'low') return;
     const theme = ARENA_THEMES[this.currentRoom.theme];
     const span = this.roomRight - this.roomLeft;
     const isBee = this.currentRoom.theme === 'crypt';
     const isSnow = this.currentRoom.theme === 'frost';
     const pollenPalette = ['#ffd978', '#ffbf47', '#ffe8a3', '#f2a93b'];
-    const count = isBee ? 52 : 42;
+    const baseCount = isBee ? 52 : 42;
+    const count = gq === 'high' ? Math.round(baseCount * 1.25) : Math.round(baseCount * 0.6);
     for (let i = 0; i < count; i++) {
       this.particles.push({
         x: this.roomLeft + Math.random() * span,
@@ -1922,6 +2585,7 @@ export class SoulsEngine {
     // Keep spacious framing on portrait mobile, landscape mobile, and widescreen desktop
     const baseZoom = clamp(Math.min(zoomByW * 1.08, zoomByH), 0.48, 1.18);
     if (this.deathLifecycle === 'dying' || this.deathLifecycle === 'dead') {
+      if (this.getGraphicsQuality() === 'low') return baseZoom;
       return clamp(baseZoom + this.deathCamZoomBoost, 0.48, 1.32);
     }
     return baseZoom;
@@ -1931,6 +2595,37 @@ export class SoulsEngine {
     if (!this.running) return;
     const rawDt = Math.min(0.05, Math.max(0.001, (ts - this.lastTs) / 1000));
     this.lastTs = ts;
+
+    // When the DEFEAT modal is active, freeze heavy physics/particles/AI/HUD emissions
+    // and keep a minimal idle background so buttons respond immediately with zero frame drops.
+    if (this.deathLifecycle === 'dead') {
+      const hostCoopBossAlive =
+        !this.paused &&
+        this.coopRole === 'host' &&
+        this.bossActive &&
+        !this.boss.dead &&
+        this.hasAnyAliveFighterInRoom();
+
+      if (hostCoopBossAlive) {
+        this.updateBoss(rawDt);
+        this.updateHazards(rawDt);
+      }
+
+      const shouldRenderDeadFrame =
+        !this.deathFrameRendered ||
+        (this.deathRenderDirty && ts - this.lastDeadRenderTs >= 450) ||
+        (hostCoopBossAlive && ts - this.lastDeadRenderTs >= 250);
+
+      if (shouldRenderDeadFrame) {
+        this.render();
+        this.deathFrameRendered = true;
+        this.deathRenderDirty = false;
+        this.lastDeadRenderTs = ts;
+      }
+
+      this.rafId = requestAnimationFrame(this.loop);
+      return;
+    }
 
     if (!this.paused) {
       this.ambientTime += rawDt;
@@ -1955,7 +2650,8 @@ export class SoulsEngine {
       }
 
       if (this.hitstopTimer > 0) {
-        this.hitstopTimer = Math.max(0, this.hitstopTimer - rawDt);
+        const stopDrain = this.getGraphicsQuality() === 'low' ? rawDt * 1.85 : rawDt;
+        this.hitstopTimer = Math.max(0, this.hitstopTimer - stopDrain);
         this.updateEffects(rawDt * 0.25);
       } else {
         let scale = 1;
@@ -1992,10 +2688,13 @@ export class SoulsEngine {
   }
 
   private addShake(mag: number, duration: number, dirX = 0, dirY = 0): void {
-    this.shakeMag = Math.max(this.shakeMag, mag);
-    this.shakeTime = Math.max(this.shakeTime, duration);
-    this.shakeDuration = Math.max(this.shakeDuration, duration);
-    if (dirX !== 0 || dirY !== 0) {
+    const gq = this.getGraphicsQuality();
+    const magMult = gq === 'low' ? 0.32 : gq === 'high' ? 1.15 : 1;
+    const durMult = gq === 'low' ? 0.55 : 1;
+    this.shakeMag = Math.max(this.shakeMag, mag * magMult);
+    this.shakeTime = Math.max(this.shakeTime, duration * durMult);
+    this.shakeDuration = Math.max(this.shakeDuration, duration * durMult);
+    if (gq !== 'low' && (dirX !== 0 || dirY !== 0)) {
       const len = Math.hypot(dirX, dirY) || 1;
       this.shakeDirX = dirX / len;
       this.shakeDirY = dirY / len;
@@ -2056,7 +2755,10 @@ export class SoulsEngine {
     gravity = 0
   ): void {
     if (this.particles.length > this.getMaxParticles()) return;
-    for (let i = 0; i < count; i++) {
+    const gq = this.getGraphicsQuality();
+    const actualCount =
+      gq === 'low' ? Math.max(2, Math.ceil(count * 0.38)) : gq === 'high' ? Math.round(count * 1.45) : count;
+    for (let i = 0; i < actualCount; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = speedMin + Math.random() * (speedMax - speedMin);
       this.particles.push({
@@ -2075,8 +2777,12 @@ export class SoulsEngine {
   }
 
   private spawnDust(x: number, y: number, count: number, color = '#a89d8e'): void {
+    const gq = this.getGraphicsQuality();
+    if (gq === 'low' && count <= 2) return;
     if (this.particles.length > this.getMaxParticles()) return;
-    for (let i = 0; i < count; i++) {
+    const actualCount =
+      gq === 'low' ? Math.max(1, Math.ceil(count * 0.45)) : gq === 'high' ? Math.round(count * 1.35) : count;
+    for (let i = 0; i < actualCount; i++) {
       this.particles.push({
         x: x + (Math.random() - 0.5) * 18,
         y: y - 2,
@@ -2092,6 +2798,18 @@ export class SoulsEngine {
   }
 
   private update(dt: number): void {
+    // Smoothly interpolate connected co-op peers regardless of local hit/death state
+    if (this.remotePeers.size > 0) {
+      const alpha = 1 - Math.exp(-15 * Math.min(0.05, dt));
+      for (const entry of this.remotePeers.values()) {
+        entry.renderX += (entry.state.x - entry.renderX) * alpha;
+        entry.renderY += (entry.state.y - entry.renderY) * alpha;
+        if (entry.state.action === 'run') {
+          entry.runPhase += dt * 11;
+        }
+      }
+    }
+
     // Handle smooth room-to-room transition fade (death immediately overrides active transitions)
     if (this.deathLifecycle !== 'alive' && this.transitionState !== 'none') {
       this.transitionState = 'none';
@@ -2183,7 +2901,21 @@ export class SoulsEngine {
     this.updatePlayer(dt);
     this.updatePlayerProjectiles(dt);
     if (this.bossActive) {
-      this.updateBoss(dt);
+      if (this.coopRole === 'guest') {
+        // Guest smoothly interpolates authoritative host boss state instead of running local AI
+        const b = this.boss;
+        b.cloakPhase += dt * 3.5;
+        if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt * 5);
+        b.hpTrail += (b.hp - b.hpTrail) * Math.min(1, dt * 6);
+        const tgt = this.remoteBossTarget;
+        if (tgt && tgt.roomId === this.currentRoom.id) {
+          const alpha = 1 - Math.exp(-15 * Math.min(0.05, dt));
+          b.x += (tgt.x - b.x) * alpha;
+          b.y += (tgt.y - b.y) * alpha;
+        }
+      } else {
+        this.updateBoss(dt);
+      }
     }
     this.updateEnemies(dt);
     this.updateGasClouds(dt);
@@ -2281,8 +3013,9 @@ export class SoulsEngine {
       });
     }
 
-    // Phase II ambient boss wisps
-    if (this.bossActive && this.boss.phase === 2 && !this.boss.dead && Math.random() < dt * 22) {
+    // Phase II ambient boss wisps (skipped on Low)
+    const gq = this.getGraphicsQuality();
+    if (gq !== 'low' && this.bossActive && this.boss.phase === 2 && !this.boss.dead && Math.random() < dt * (gq === 'high' ? 30 : 20)) {
       this.particles.push({
         x: this.boss.x + (Math.random() - 0.5) * this.boss.w * 1.1,
         y: this.boss.y - Math.random() * this.boss.h * 0.9,
@@ -2312,21 +3045,25 @@ export class SoulsEngine {
       }
     }
 
-    const isBeeTheme = this.currentRoom.theme === 'crypt';
-    if (this.particles.length < (isBeeTheme ? 56 : 44) && Math.random() < dt * (isBeeTheme ? 12 : 9)) {
-      const isSnow = this.currentRoom.theme === 'frost';
-      const pollenColors = ['#ffd978', '#ffbf47', '#ffe8a3'];
-      this.particles.push({
-        x: this.roomLeft + Math.random() * (this.roomRight - this.roomLeft),
-        y: isSnow ? this.roomCeilY + 10 : isBeeTheme ? GROUND_Y - 12 - Math.random() * 140 : GROUND_Y - 12,
-        vx: (Math.random() - 0.5) * (isBeeTheme ? 28 : 24) + (isSnow ? -18 : 8),
-        vy: isSnow ? 24 + Math.random() * 22 : isBeeTheme ? -12 - Math.random() * 20 : -22 - Math.random() * 20,
-        life: 3.6 + Math.random() * 2.4,
-        maxLife: 6,
-        size: isBeeTheme ? 1.8 + Math.random() * 2.6 : 1.5 + Math.random() * 2.2,
-        color: isBeeTheme ? pollenColors[Math.floor(Math.random() * pollenColors.length)] : ARENA_THEMES[this.currentRoom.theme].ash,
-        alpha: isBeeTheme ? 0.55 : 0.36,
-      });
+    if (gq !== 'low') {
+      const isBeeTheme = this.currentRoom.theme === 'crypt';
+      const ambCap = gq === 'high' ? (isBeeTheme ? 68 : 54) : isBeeTheme ? 38 : 30;
+      const ambRate = gq === 'high' ? (isBeeTheme ? 15 : 11) : isBeeTheme ? 9 : 7;
+      if (this.particles.length < ambCap && Math.random() < dt * ambRate) {
+        const isSnow = this.currentRoom.theme === 'frost';
+        const pollenColors = ['#ffd978', '#ffbf47', '#ffe8a3'];
+        this.particles.push({
+          x: this.roomLeft + Math.random() * (this.roomRight - this.roomLeft),
+          y: isSnow ? this.roomCeilY + 10 : isBeeTheme ? GROUND_Y - 12 - Math.random() * 140 : GROUND_Y - 12,
+          vx: (Math.random() - 0.5) * (isBeeTheme ? 28 : 24) + (isSnow ? -18 : 8),
+          vy: isSnow ? 24 + Math.random() * 22 : isBeeTheme ? -12 - Math.random() * 20 : -22 - Math.random() * 20,
+          life: 3.6 + Math.random() * 2.4,
+          maxLife: 6,
+          size: isBeeTheme ? 1.8 + Math.random() * 2.6 : 1.5 + Math.random() * 2.2,
+          color: isBeeTheme ? pollenColors[Math.floor(Math.random() * pollenColors.length)] : ARENA_THEMES[this.currentRoom.theme].ash,
+          alpha: isBeeTheme ? 0.55 : 0.36,
+        });
+      }
     }
 
     for (let i = this.afterimages.length - 1; i >= 0; i--) {
@@ -3039,11 +3776,13 @@ export class SoulsEngine {
       this.integratePlayerWorld(dt);
       this.updateCloak(dt);
 
-      // Rising ember & ash dissolve particles during collapse
-      if (this.deathAnimTimer < 1.9) {
-        this.deathDissolveEmitAccum += dt * 34;
+      // Throttled rising ember & ash dissolve particles during collapse
+      if (this.deathLifecycle === 'dying' && this.deathAnimTimer < 1.9) {
+        const maxDissolveCap = Math.min(64, this.getMaxParticles());
+        this.deathDissolveEmitAccum += dt * 14;
         while (this.deathDissolveEmitAccum >= 1) {
           this.deathDissolveEmitAccum -= 1;
+          if (this.particles.length >= maxDissolveCap) break;
           const isEmber = Math.random() < 0.42;
           this.particles.push({
             x: p.x + (Math.random() - 0.5) * 34,
@@ -4191,54 +4930,126 @@ export class SoulsEngine {
     return hitSomething;
   }
 
-  private damageBoss(rawDmg: number, rawPosture: number, heavy: boolean, labelOverride?: string): void {
+  private damageBoss(
+    rawDmg: number,
+    rawPosture: number,
+    heavy: boolean,
+    labelOverride?: string,
+    fromRemotePeer = false
+  ): void {
     const b = this.boss;
     if (b.dead) return;
     const staggerMult = (b.staggerTimer > 0 || b.faintTimer > 0) && !labelOverride ? (b.faintTimer > 0 ? 1.35 : 1.25) : 1;
     const ripostePerk = labelOverride && this.save.activePerks.includes('iron_riposte') ? 1.32 : 1;
-    const dmg = this.adminOneHitKill
-      ? Math.max(b.hp, Math.round(rawDmg * staggerMult * ripostePerk), 99999)
-      : Math.round(rawDmg * staggerMult * ripostePerk);
-    b.hp = Math.max(0, b.hp - dmg);
-    b.hitFlash = 1;
-    b.squashX = 1.09;
-    b.squashY = 0.92;
-    this.damageDealt += dmg;
-    this.playerCombo += 1;
-    this.comboDecayTimer = 2.4;
+    const dmg =
+      rawDmg <= 0
+        ? 0
+        : !fromRemotePeer && this.adminOneHitKill
+          ? Math.max(b.hp, Math.round(rawDmg * staggerMult * ripostePerk), 99999)
+          : Math.round(rawDmg * staggerMult * ripostePerk);
+    const postureAdd = Math.max(0, Math.round(rawPosture));
 
-    if (labelOverride && this.save.activePerks.includes('ember_leech')) {
-      const heal = Math.round(this.player.maxHp * 0.08);
-      this.player.hp = Math.min(this.player.maxHp, this.player.hp + heal);
-      this.spawnDmgNumber(this.player.x, this.player.y - this.player.h - 10, `+${heal}`, '#7bd39c', 0.95);
+    // Guest routes all damage/posture hits authoritatively to Host using a unique hitId
+    if (this.coopRole === 'guest' && !fromRemotePeer && this.currentRoom) {
+      if (dmg <= 0 && postureAdd <= 0) return;
+      const hitId = this.nextHitId('g');
+      this.recordSeenHitId(hitId);
+      this.coopCallbacks.onBossHit?.({
+        hitId,
+        roomId: this.currentRoom.id,
+        bossId: b.def.id,
+        damage: dmg,
+        posture: postureAdd,
+        heavy,
+        labelOverride,
+      });
+      if (dmg > 0) {
+        b.hitFlash = 1;
+        b.squashX = 1.09;
+        b.squashY = 0.92;
+        this.damageDealt += dmg;
+        this.playerCombo += 1;
+        this.comboDecayTimer = 2.4;
+        const hitX = (this.player.x + b.x) * 0.5;
+        const hitY = Math.min(this.player.y - 24, b.y - b.h * 0.45);
+        this.spawnSparks(hitX, hitY, heavy ? 22 : 14, heavy ? '#f5c074' : '#f4f8fc', 110, heavy ? 340 : 250, 200);
+        this.spawnShockRing(hitX, hitY, heavy ? 86 : 48, heavy ? '#f5b971' : '#e8f1f8', heavy ? 4.5 : 3, heavy ? 0.26 : 0.17);
+        this.spawnDmgNumber(
+          b.x,
+          b.y - b.h - 14,
+          labelOverride ? `${dmg}!` : `${dmg}`,
+          labelOverride ? '#fbbf24' : heavy ? '#f5a641' : '#f1ebe2',
+          labelOverride ? 1.48 : heavy ? 1.22 : 1
+        );
+        if (!labelOverride) {
+          soundEngine.playHit(heavy);
+          this.hitstopTimer = heavy ? 0.055 : 0.03;
+        }
+      }
+      return;
     }
 
-    const postureMult = this.relic === 'wardens_iron' ? 1.3 : 1;
-    if (b.staggerTimer <= 0 && !b.phaseTransitioning && rawPosture > 0) {
-      b.posture = Math.min(b.maxPosture, b.posture + rawPosture * postureMult);
+    // Host assigns & records a unique hitId for its own hits too and relays VFX to Guest
+    if (this.coopRole === 'host' && !fromRemotePeer && this.currentRoom && (dmg > 0 || postureAdd > 0)) {
+      const hostHitId = this.nextHitId('h');
+      if (!this.recordSeenHitId(hostHitId)) return;
+      this.coopCallbacks.onBossHit?.({
+        hitId: hostHitId,
+        roomId: this.currentRoom.id,
+        bossId: b.def.id,
+        damage: dmg,
+        posture: postureAdd,
+        heavy,
+        labelOverride,
+      });
+    }
+
+    if (dmg > 0) {
+      b.hp = Math.max(0, b.hp - dmg);
+      b.hitFlash = 1;
+      b.squashX = 1.09;
+      b.squashY = 0.92;
+      this.damageDealt += dmg;
+      if (!fromRemotePeer) {
+        this.playerCombo += 1;
+        this.comboDecayTimer = 2.4;
+      }
+
+      if (!fromRemotePeer && labelOverride && this.save.activePerks.includes('ember_leech')) {
+        const heal = Math.round(this.player.maxHp * 0.08);
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + heal);
+        this.spawnDmgNumber(this.player.x, this.player.y - this.player.h - 10, `+${heal}`, '#7bd39c', 0.95);
+      }
+    }
+
+    const postureMult = !fromRemotePeer && this.relic === 'wardens_iron' ? 1.3 : 1;
+    if (b.staggerTimer <= 0 && !b.phaseTransitioning && postureAdd > 0) {
+      b.posture = Math.min(b.maxPosture, b.posture + postureAdd * postureMult);
       b.postureDecayDelay = 3.2;
       if (b.posture >= b.maxPosture) {
         this.triggerBossStagger();
       }
     }
 
-    const hitX = (this.player.x + b.x) * 0.5;
-    const hitY = Math.min(this.player.y - 24, b.y - b.h * 0.45);
-    this.spawnSparks(hitX, hitY, heavy ? 24 : 15, heavy ? '#f5c074' : '#f4f8fc', 110, heavy ? 340 : 250, 200);
-    this.spawnShockRing(hitX, hitY, heavy ? 92 : 52, heavy ? '#f5b971' : '#e8f1f8', heavy ? 5 : 3, heavy ? 0.28 : 0.18);
-    this.spawnDmgNumber(
-      b.x,
-      b.y - b.h - 14,
-      labelOverride ? `${dmg}!` : `${dmg}`,
-      labelOverride ? '#fbbf24' : heavy ? '#f5a641' : '#f1ebe2',
-      labelOverride ? 1.48 : heavy ? 1.22 : 1
-    );
+    if (dmg > 0) {
+      const hitX = (this.player.x + b.x) * 0.5;
+      const hitY = Math.min(this.player.y - 24, b.y - b.h * 0.45);
+      this.spawnSparks(hitX, hitY, heavy ? 24 : 15, heavy ? '#f5c074' : '#f4f8fc', 110, heavy ? 340 : 250, 200);
+      this.spawnShockRing(hitX, hitY, heavy ? 92 : 52, heavy ? '#f5b971' : '#e8f1f8', heavy ? 5 : 3, heavy ? 0.28 : 0.18);
+      this.spawnDmgNumber(
+        b.x,
+        b.y - b.h - 14,
+        labelOverride ? `${dmg}!` : `${dmg}`,
+        fromRemotePeer ? '#7dd3fc' : labelOverride ? '#fbbf24' : heavy ? '#f5a641' : '#f1ebe2',
+        labelOverride ? 1.48 : heavy ? 1.22 : 1
+      );
 
-    if (!labelOverride) {
-      soundEngine.playHit(heavy);
-      this.hitstopTimer = heavy ? 0.068 : 0.036;
-      const knockX = b.x >= this.player.x ? 1 : -1;
-      this.addShake(heavy ? 8.5 : 4.2, heavy ? 0.17 : 0.1, knockX, heavy ? 0.25 : 0);
+      if (!labelOverride && !fromRemotePeer) {
+        soundEngine.playHit(heavy);
+        this.hitstopTimer = heavy ? 0.068 : 0.036;
+        const knockX = b.x >= this.player.x ? 1 : -1;
+        this.addShake(heavy ? 8.5 : 4.2, heavy ? 0.17 : 0.1, knockX, heavy ? 0.25 : 0);
+      }
     }
 
     if (b.phase === 1 && b.hp > 0 && b.hp <= b.maxHp * b.def.phaseTwoThreshold) {
@@ -4247,6 +5058,8 @@ export class SoulsEngine {
 
     if (b.hp <= 0) {
       this.handleBossDefeat();
+    } else if (this.coopRole === 'host') {
+      this.coopCallbacks.onBossStateImmediate?.(this.getBossSyncState());
     }
   }
 
@@ -4266,6 +5079,14 @@ export class SoulsEngine {
     this.spawnShockRing(b.x, b.y - b.h * 0.45, 132, '#fbbf24', 6, 0.36);
     this.spawnSparks(b.x, b.y - b.h * 0.5, 32, '#fbbf24', 100, 310, 120);
     this.pushNote('note_staggered', 'amber');
+    if (this.coopRole === 'host' && this.currentRoom) {
+      this.coopCallbacks.onBossEvent?.({
+        kind: 'boss_stagger',
+        roomId: this.currentRoom.id,
+        bossId: b.def.id,
+        boss: this.getBossSyncState(),
+      });
+    }
   }
 
   private startPhaseTwo(): void {
@@ -4288,6 +5109,15 @@ export class SoulsEngine {
     };
     this.bossBannerTimer = 2.4;
     this.spawnSparks(b.x, b.y - b.h * 0.5, 42, b.def.accentHex, 110, 360);
+    if (this.coopRole === 'host' && this.currentRoom) {
+      this.coopCallbacks.onBossEvent?.({
+        kind: 'boss_phase',
+        roomId: this.currentRoom.id,
+        bossId: b.def.id,
+        phase: 2,
+        boss: this.getBossSyncState(),
+      });
+    }
   }
 
   private updateBoss(dt: number): void {
@@ -4358,7 +5188,7 @@ export class SoulsEngine {
       return;
     }
 
-    if (this.player.state === 'dead') {
+    if (!this.hasAnyAliveFighterInRoom()) {
       b.attack = null;
       return;
     }
@@ -4366,7 +5196,8 @@ export class SoulsEngine {
     if (b.attack) {
       this.updateBossAttack(dt);
     } else {
-      const dx = this.player.x - b.x;
+      const target = this.getPrimaryBossTarget();
+      const dx = target.x - b.x;
       const absDx = Math.abs(dx);
       b.facingDir = dx >= 0 ? 1 : -1;
 
@@ -4448,6 +5279,7 @@ export class SoulsEngine {
     b.lastMove = choice;
     b.vx = 0;
 
+    const target = this.getPrimaryBossTarget();
     const base: BossAttack = {
       type: choice,
       phase: 'windup',
@@ -4464,8 +5296,8 @@ export class SoulsEngine {
       hitApplied: false,
       glintPlayed: false,
       comboLeft: 0,
-      targetX: this.player.x,
-      targetY: this.player.y,
+      targetX: target.x,
+      targetY: target.y,
       dashVx: 0,
       beamAngle: facingDir === 1 ? 0 : Math.PI,
       sweepDir: 1,
@@ -4633,6 +5465,15 @@ export class SoulsEngine {
     }
 
     b.attack = base;
+    if (this.coopRole === 'host' && this.currentRoom) {
+      this.coopCallbacks.onBossEvent?.({
+        kind: 'boss_attack',
+        roomId: this.currentRoom.id,
+        bossId: b.def.id,
+        attackType: choice,
+        boss: this.getBossSyncState(),
+      });
+    }
   }
 
   private updateBossAttack(dt: number): void {
@@ -4656,11 +5497,12 @@ export class SoulsEngine {
       }
 
       if (atk.timer < atk.windup * 0.55 && atk.type !== 'charge' && atk.type !== 'molten_beam') {
-        const dir = (this.player.x >= b.x ? 1 : -1) as 1 | -1;
+        const target = this.getPrimaryBossTarget();
+        const dir = (target.x >= b.x ? 1 : -1) as 1 | -1;
         atk.facingDir = dir;
         b.facingDir = dir;
-        atk.targetX = this.player.x;
-        atk.targetY = this.player.y;
+        atk.targetX = target.x;
+        atk.targetY = target.y;
         if (atk.type === 'lunge' || atk.type === 'triple_lunge') {
           atk.dashVx = dir * Math.abs(atk.dashVx);
         }
@@ -5108,10 +5950,14 @@ export class SoulsEngine {
           soundEngine.playBossSlam();
           this.addShake(h.kind === 'meteor' ? 9 : 6, 0.2);
           this.spawnSparks(h.x, GROUND_Y - 12, 18, h.color, 90, 260, 260);
-          if (this.playerOverlapsRect(h.x - h.w * 0.5, CEIL_Y, h.w, Math.abs(CEIL_Y))) {
+          if (!h.hitPlayer && this.playerOverlapsRect(h.x - h.w * 0.5, CEIL_Y, h.w, Math.abs(CEIL_Y))) {
+            h.hitPlayer = true;
+            if (this.coopRole === 'guest') this.hitRemoteHazardIds.add(h.id);
             this.resolveBossHitPlayer(h.damage, false, this.player.x >= h.x ? 1 : -1);
+          } else {
+            h.hitPlayer = true;
+            if (this.coopRole === 'guest') this.hitRemoteHazardIds.add(h.id);
           }
-          h.hitPlayer = true;
         }
         continue;
       }
@@ -5124,6 +5970,7 @@ export class SoulsEngine {
         const d = Math.hypot(px - h.x, py - h.y);
         if (!h.hitPlayer && Math.abs(d - h.radius) < 22) {
           h.hitPlayer = true;
+          if (this.coopRole === 'guest') this.hitRemoteHazardIds.add(h.id);
           this.resolveBossHitPlayer(h.damage, false, px >= h.x ? 1 : -1);
         }
       } else if (h.kind === 'bolt' || h.kind === 'wave' || h.kind === 'shock') {
@@ -5148,6 +5995,7 @@ export class SoulsEngine {
         }
         if (!h.hitPlayer && this.playerOverlapsRect(h.x - h.w * 0.5, h.y - h.h * 0.5, h.w, h.h)) {
           h.hitPlayer = true;
+          if (this.coopRole === 'guest') this.hitRemoteHazardIds.add(h.id);
           this.resolveBossHitPlayer(h.damage, false, h.vx >= 0 ? 1 : -1);
           if (h.kind === 'bolt' || h.kind === 'wave') h.life = 0;
         }
@@ -5162,16 +6010,19 @@ export class SoulsEngine {
         h.y += h.vy * dt;
         if (!h.hitPlayer && this.playerOverlapsRect(h.x - h.radius, h.y - h.radius, h.radius * 2, h.radius * 2)) {
           h.hitPlayer = true;
+          if (this.coopRole === 'guest') this.hitRemoteHazardIds.add(h.id);
           this.resolveBossHitPlayer(h.damage, false, h.vx >= 0 ? 1 : -1);
         }
       } else if (h.kind === 'pool') {
         if ((h.tickCooldown ?? 0) > 0) {
           h.tickCooldown = (h.tickCooldown ?? 0) - dt;
+          if (this.coopRole === 'guest') this.remotePoolCooldowns.set(h.id, h.tickCooldown);
         } else if (
           this.player.iframeTimer <= 0 &&
           this.playerOverlapsRect(h.x - h.w * 0.5, GROUND_Y - 26, h.w, 28)
         ) {
           h.tickCooldown = 0.58;
+          if (this.coopRole === 'guest') this.remotePoolCooldowns.set(h.id, h.tickCooldown);
           this.resolveBossHitPlayer(h.damage * 0.72, false, 0);
         }
       }
@@ -5211,9 +6062,13 @@ export class SoulsEngine {
         this.spawnSparks(p.x, p.y - p.h * 0.5, 22, '#38bdf8', 90, 260);
         this.spawnShockRing(p.x, p.y - p.h * 0.5, 84, '#67e8f9', 4.5, 0.24);
         if (this.bossActive && !this.boss.dead) {
-          this.boss.posture = Math.min(this.boss.maxPosture, this.boss.posture + 25);
-          if (this.boss.posture >= this.boss.maxPosture) {
-            this.triggerBossStagger();
+          if (this.coopRole === 'guest') {
+            this.damageBoss(0, 25, false);
+          } else {
+            this.boss.posture = Math.min(this.boss.maxPosture, this.boss.posture + 25);
+            if (this.boss.posture >= this.boss.maxPosture) {
+              this.triggerBossStagger();
+            }
           }
         }
         return;
@@ -5264,8 +6119,6 @@ export class SoulsEngine {
           ? (this.relic === 'wardens_iron' ? 0.74 : 0.6)
           : (this.relic === 'wardens_iron' ? 0.68 : 0.52);
       const postureAdd = this.boss.maxPosture * basePosturePct * (this.hasSkill('counter_deflect') ? 1.3 : 1);
-      this.boss.posture = Math.min(this.boss.maxPosture, this.boss.posture + postureAdd);
-      this.boss.postureDecayDelay = 4.5;
       p.stamina = Math.min(p.maxStamina, p.stamina + (isAnwar ? 38 : isBoxer ? 36 : 32));
       this.gainFocus(isAnwar ? 28 : isBoxer ? 26 : 22);
       if (this.hasSkill('counter_deflect')) {
@@ -5274,10 +6127,16 @@ export class SoulsEngine {
         this.spawnDmgNumber(p.x, p.y - p.h - 14, `+${healAmt}`, '#ffe066', 1.1);
       }
       this.pushNote(isAnwar ? 'note_crown_deflect' : isBoxer ? 'note_knuckle_parry' : 'note_parried', isAnwar || isBoxer ? 'amber' : 'silver');
-      if (this.boss.posture >= this.boss.maxPosture) {
-        this.triggerBossStagger();
+      if (this.coopRole === 'guest') {
+        this.damageBoss(0, postureAdd, false);
       } else {
-        this.boss.cooldown = 0.95;
+        this.boss.posture = Math.min(this.boss.maxPosture, this.boss.posture + postureAdd);
+        this.boss.postureDecayDelay = 4.5;
+        if (this.boss.posture >= this.boss.maxPosture) {
+          this.triggerBossStagger();
+        } else {
+          this.boss.cooldown = 0.95;
+        }
       }
       return;
     }
@@ -5386,12 +6245,49 @@ export class SoulsEngine {
     }
   }
 
-  private handleBossDefeat(): void {
+  private handleBossDefeat(fromRemote = false): void {
     const b = this.boss;
     b.dead = true;
     b.attack = null;
     this.hazards = [];
     this.bossActive = false;
+
+    if (!fromRemote && this.coopRole === 'host' && this.currentRoom) {
+      this.coopCallbacks.onBossEvent?.({
+        kind: 'boss_defeated',
+        roomId: this.currentRoom.id,
+        bossId: b.def.id,
+        elapsedSec: this.elapsedSec,
+        boss: {
+          ...(this.getBossSyncState() ?? {
+            roomId: this.currentRoom.id,
+            bossId: b.def.id,
+            active: false,
+            dead: true,
+            hp: 0,
+            maxHp: Math.max(1, b.maxHp),
+            posture: 0,
+            maxPosture: Math.max(1, b.maxPosture),
+            phase: b.phase,
+            phaseTransitioning: false,
+            staggered: false,
+            fainted: false,
+            dazePct: 0,
+            x: b.x,
+            y: b.y,
+            vx: 0,
+            vy: 0,
+            facing: b.facingDir,
+            hitFlash: 0,
+            attack: null,
+            hazards: [],
+          }),
+          active: false,
+          dead: true,
+          hp: 0,
+        },
+      });
+    }
 
     const diff = getDifficultyConfig(this.save.difficulty);
     const ng = this.bossRushActive ? { hpMult: 1, damageMult: 1, rewardMult: 1 } : getNgPlusModifiers(this.save.ngPlusCycle);
@@ -5460,7 +6356,7 @@ export class SoulsEngine {
         this.pushExternalToast('ash', this.lastRewardEmbers);
       }
 
-      if (isFinalBoss) {
+      if (isFinalBoss && (!fromRemote || this.deathLifecycle === 'alive')) {
         this.ended = true;
         this.pendingResult = 'victory';
         this.fightResultTimer = 2.6;
@@ -5477,6 +6373,8 @@ export class SoulsEngine {
     const p = this.player;
     this.deathLifecycle = 'dying';
     this.deathOutcomeDispatched = false;
+    this.deathFrameRendered = false;
+    this.deathRenderDirty = false;
     this.deathAnimTimer = 0;
     this.deathWatchdogTimer = 0;
     this.deathDissolveEmitAccum = 0;
@@ -5560,10 +6458,22 @@ export class SoulsEngine {
     if (this.deathOutcomeDispatched) return;
     this.deathOutcomeDispatched = true;
     this.deathLifecycle = 'dead';
+    this.deathFrameRendered = false;
+    this.deathRenderDirty = false;
     this.pendingResult = null;
     this.hitstopTimer = 0;
     this.slowMoTimer = 0;
     this.slowMoScale = 1;
+    this.shakeMag = 0;
+    this.shakeTime = 0;
+    this.screenFlashAlpha = 0;
+    this.afterimages = [];
+    this.slashes = [];
+    this.shockRings = [];
+    this.dmgNumbers = [];
+    if (this.particles.length > 12) {
+      this.particles.length = 12;
+    }
     this.clearAllInputs();
 
     if (this.worldMode) {
@@ -5678,11 +6588,7 @@ export class SoulsEngine {
 
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
-    if (this.deathDesaturate > 0.01) {
-      const grayPct = Math.round(clamp(this.deathDesaturate, 0, 0.9) * 100);
-      const brightPct = Math.round(100 - clamp(this.deathDesaturate, 0, 0.9) * 28);
-      ctx.filter = `grayscale(${grayPct}%) brightness(${brightPct}%) contrast(108%)`;
-    }
+    const gq = this.getGraphicsQuality();
 
     // 1. Deep vaulted cathedral sky gradient
     const sky = ctx.createLinearGradient(0, 0, 0, this.viewH);
@@ -5742,6 +6648,7 @@ export class SoulsEngine {
       this.drawBoss(ctx);
     }
     this.drawEnemies(ctx);
+    this.drawRemotePeers(ctx);
     this.drawPlayer(ctx);
     this.drawGasClouds(ctx);
     this.drawSlashes(ctx);
@@ -5754,26 +6661,27 @@ export class SoulsEngine {
     // 5. Foreground framing gothic silhouettes & drifting out-of-focus ash motes (1.18x)
     this.drawForegroundFrame(ctx, theme);
 
-    // 6. Soft cinematic vignette & subtle screen impact flash
-    const vig = ctx.createRadialGradient(
-      this.viewW * 0.5,
-      this.viewH * 0.44,
-      Math.min(this.viewW, this.viewH) * 0.25,
-      this.viewW * 0.5,
-      this.viewH * 0.5,
-      Math.max(this.viewW, this.viewH) * 0.78
-    );
-    vig.addColorStop(0, 'rgba(0,0,0,0)');
-    vig.addColorStop(0.68, 'rgba(5,4,8,0.22)');
-    vig.addColorStop(1, 'rgba(3,3,6,0.74)');
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, this.viewW, this.viewH);
+    // 6. Soft cinematic vignette & subtle screen impact flash (skipped on Low)
+    if (gq !== 'low') {
+      const vig = ctx.createRadialGradient(
+        this.viewW * 0.5,
+        this.viewH * 0.44,
+        Math.min(this.viewW, this.viewH) * 0.25,
+        this.viewW * 0.5,
+        this.viewH * 0.5,
+        Math.max(this.viewW, this.viewH) * 0.78
+      );
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(0.68, gq === 'high' ? 'rgba(5,4,8,0.28)' : 'rgba(5,4,8,0.2)');
+      vig.addColorStop(1, gq === 'high' ? 'rgba(3,3,6,0.8)' : 'rgba(3,3,6,0.68)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, this.viewW, this.viewH);
+    }
 
-    // Crimson-ash Souls death wash & vignette deepening
+    // Crimson-ash Souls death wash & vignette deepening (no CPU ctx.filter)
     if (this.deathDesaturate > 0.01) {
-      ctx.filter = 'none';
       const d = clamp(this.deathDesaturate, 0, 1);
-      ctx.fillStyle = `rgba(18, 6, 8, ${0.44 * d})`;
+      ctx.fillStyle = `rgba(16, 8, 9, ${0.52 * d})`;
       ctx.fillRect(0, 0, this.viewW, this.viewH);
       const dv = ctx.createRadialGradient(
         this.viewW * 0.5,
@@ -5810,15 +6718,17 @@ export class SoulsEngine {
     const r = Math.min(this.viewW, this.viewH) * 0.24;
 
     ctx.save();
-    // Large soft backlight halo
-    const halo = ctx.createRadialGradient(cx, cy, r * 0.15, cx, cy, r * 2.4);
-    halo.addColorStop(0, theme.roseGlow);
-    halo.addColorStop(0.5, hexToRgba(this.boss.def.accentHex, 0.06));
-    halo.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = halo;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * 2.4, 0, Math.PI * 2);
-    ctx.fill();
+    // Large soft backlight halo (skipped on Low)
+    if (this.getGraphicsQuality() !== 'low') {
+      const halo = ctx.createRadialGradient(cx, cy, r * 0.15, cx, cy, r * 2.4);
+      halo.addColorStop(0, theme.roseGlow);
+      halo.addColorStop(0.5, hexToRgba(this.boss.def.accentHex, 0.06));
+      halo.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Subtle gothic rose window tracery
     ctx.translate(cx, cy);
@@ -5917,27 +6827,31 @@ export class SoulsEngine {
       ctx.fillStyle = farHaze;
       ctx.fillRect(0, baseY - 220, this.viewW, 300);
     } else {
-      // Shimmering additive volumetric god-rays slanting across the cathedral
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      for (let i = -3; i <= 3; i++) {
-        const pulse = 0.72 + Math.sin(this.ambientTime * 0.65 + i * 1.3) * 0.28;
-        const lx = this.viewW * 0.5 + i * 220 + offsetX * 0.8;
-        const rayGrad = ctx.createLinearGradient(lx, 0, lx - 140, this.viewH);
-        rayGrad.addColorStop(0, theme.lightShaft);
-        rayGrad.addColorStop(0.65, hexToRgba(this.boss.def.accentHex, 0.025 * pulse));
-        rayGrad.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = rayGrad;
-        ctx.globalAlpha = pulse;
-        ctx.beginPath();
-        ctx.moveTo(lx - 20, 0);
-        ctx.lineTo(lx + 46, 0);
-        ctx.lineTo(lx - 92, this.viewH);
-        ctx.lineTo(lx - 210, this.viewH);
-        ctx.closePath();
-        ctx.fill();
+      // Shimmering additive volumetric god-rays slanting across the cathedral (skipped on Low)
+      const gqRays = this.getGraphicsQuality();
+      if (gqRays !== 'low') {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const rayIndices = gqRays === 'high' ? [-3, -2, -1, 0, 1, 2, 3] : [-2, 0, 2];
+        for (const i of rayIndices) {
+          const pulse = 0.72 + Math.sin(this.ambientTime * 0.65 + i * 1.3) * 0.28;
+          const lx = this.viewW * 0.5 + i * 220 + offsetX * 0.8;
+          const rayGrad = ctx.createLinearGradient(lx, 0, lx - 140, this.viewH);
+          rayGrad.addColorStop(0, theme.lightShaft);
+          rayGrad.addColorStop(0.65, hexToRgba(this.boss.def.accentHex, 0.025 * pulse));
+          rayGrad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = rayGrad;
+          ctx.globalAlpha = pulse;
+          ctx.beginPath();
+          ctx.moveTo(lx - 20, 0);
+          ctx.lineTo(lx + 46, 0);
+          ctx.lineTo(lx - 92, this.viewH);
+          ctx.lineTo(lx - 210, this.viewH);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
       }
-      ctx.restore();
 
       // Midground fluted Gothic colonnade + pointed ogival arches + linked chains
       const step = 290;
@@ -6057,23 +6971,27 @@ export class SoulsEngine {
     ctx.closePath();
     ctx.fill();
 
-    // Subtle foreground out-of-focus drifting ash motes
-    ctx.fillStyle = theme.ash;
-    for (let i = 0; i < 8; i++) {
-      const fx =
-        (((i * 197 + this.ambientTime * (14 + (i % 3) * 9) + px * 0.9) % (this.viewW + 120)) +
-          (this.viewW + 120)) %
-          (this.viewW + 120) -
-        60;
-      const fy =
-        (((i * 131 - this.ambientTime * (10 + (i % 2) * 8)) % (this.viewH + 80)) +
-          (this.viewH + 80)) %
-          (this.viewH + 80) -
-        40;
-      ctx.globalAlpha = 0.08 + (i % 3) * 0.04;
-      ctx.beginPath();
-      ctx.arc(fx, fy, 3 + (i % 3) * 2.1, 0, Math.PI * 2);
-      ctx.fill();
+    // Subtle foreground out-of-focus drifting ash motes (skipped on Low)
+    const gqFg = this.getGraphicsQuality();
+    if (gqFg !== 'low') {
+      const moteCount = gqFg === 'high' ? 10 : 5;
+      ctx.fillStyle = theme.ash;
+      for (let i = 0; i < moteCount; i++) {
+        const fx =
+          (((i * 197 + this.ambientTime * (14 + (i % 3) * 9) + px * 0.9) % (this.viewW + 120)) +
+            (this.viewW + 120)) %
+            (this.viewW + 120) -
+          60;
+        const fy =
+          (((i * 131 - this.ambientTime * (10 + (i % 2) * 8)) % (this.viewH + 80)) +
+            (this.viewH + 80)) %
+            (this.viewH + 80) -
+          40;
+        ctx.globalAlpha = 0.08 + (i % 3) * 0.04;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 3 + (i % 3) * 2.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.restore();
   }
@@ -6520,6 +7438,7 @@ export class SoulsEngine {
   }
 
   private drawAfterimages(ctx: CanvasRenderingContext2D): void {
+    if (this.getGraphicsQuality() === 'low') return;
     for (const a of this.afterimages) {
       const t = clamp(a.life / a.maxLife, 0, 1);
       ctx.save();
@@ -6565,6 +7484,211 @@ export class SoulsEngine {
         ctx.quadraticCurveTo(7, -56, 3, -52);
         ctx.fill();
       }
+      ctx.restore();
+    }
+  }
+
+  private drawRemotePeers(ctx: CanvasRenderingContext2D): void {
+    if (this.remotePeers.size === 0) return;
+    const t = this.ambientTime;
+    for (const entry of this.remotePeers.values()) {
+      const peer = entry.state;
+      if (peer.roomId !== this.currentRoom.id) continue;
+
+      const px = entry.renderX;
+      const py = entry.renderY;
+      const dir = peer.facing;
+      const action = peer.action;
+      const isDead = action === 'dead';
+      const bob =
+        action === 'run'
+          ? Math.abs(Math.sin(entry.runPhase)) * 3.5
+          : action === 'idle'
+            ? Math.sin(t * 2.8) * 1.6
+            : 0;
+      const tilt =
+        action === 'dash'
+          ? 0.32 * dir
+          : action === 'run'
+            ? 0.1 * dir
+            : isDead
+              ? 1.1 * dir
+              : 0;
+
+      // Ground contact glow ring
+      const shadowAlpha = clamp(0.45 - Math.abs(GROUND_Y - py) / 360, 0.08, 0.45);
+      ctx.save();
+      ctx.fillStyle = `rgba(92, 212, 255, ${shadowAlpha * 0.45})`;
+      ctx.beginPath();
+      ctx.ellipse(px, GROUND_Y + 2, 20, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Dash ghost trail
+      if (action === 'dash') {
+        for (let i = 1; i <= 2; i++) {
+          ctx.save();
+          ctx.globalAlpha = 0.24 - i * 0.08;
+          ctx.fillStyle = '#67e8f9';
+          ctx.beginPath();
+          ctx.roundRect(px - dir * i * 16 - 9, py - 50, 18, 44, 6);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      ctx.save();
+      ctx.translate(px, py - bob);
+      ctx.rotate(tilt);
+      ctx.globalAlpha = isDead ? 0.42 : 0.84;
+
+      // Soft spectral aura
+      const auraGrad = ctx.createRadialGradient(0, -28, 4, 0, -28, 34);
+      auraGrad.addColorStop(
+        0,
+        action === 'heal'
+          ? 'rgba(250, 204, 102, 0.34)'
+          : isDead
+            ? 'rgba(148, 163, 184, 0.18)'
+            : 'rgba(103, 232, 249, 0.28)'
+      );
+      auraGrad.addColorStop(1, 'rgba(103, 232, 249, 0)');
+      ctx.fillStyle = auraGrad;
+      ctx.beginPath();
+      ctx.arc(0, -28, 34, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.scale(dir, 1);
+
+      // Flowing co-op spectral cloak
+      const wave = Math.sin(t * 5.2 + entry.runPhase) * (action === 'run' ? 5 : 2.5);
+      ctx.fillStyle = isDead ? 'rgba(148, 163, 184, 0.5)' : 'rgba(56, 189, 248, 0.48)';
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.72)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-4, -38);
+      ctx.lineTo(-22 - wave * 0.4, -22 + wave * 0.3);
+      ctx.lineTo(-26 - wave, -6);
+      ctx.lineTo(-6, -12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Legs
+      const stride = action === 'run' ? Math.sin(entry.runPhase) * 8 : action === 'jump' ? 4 : 0;
+      ctx.strokeStyle = '#bae6fd';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-3, -18);
+      ctx.lineTo(-4 - stride, -2);
+      ctx.moveTo(4, -18);
+      ctx.lineTo(5 + stride, -2);
+      ctx.stroke();
+
+      // Armored spectral torso
+      ctx.fillStyle = '#0f293d';
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(-10, -40, 20, 24, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Pauldrons & gold trim
+      ctx.fillStyle = '#f5d29c';
+      ctx.fillRect(-11, -39, 22, 3);
+
+      // Helm with glowing cyan visor
+      ctx.fillStyle = '#16354d';
+      ctx.strokeStyle = '#bae6fd';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(1, -48, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Visor glow slit
+      ctx.fillStyle = action === 'heal' ? '#fde68a' : '#67e8f9';
+      ctx.fillRect(3, -50, 7, 3);
+
+      // Small spectral crest/plume
+      ctx.fillStyle = '#7dd3fc';
+      ctx.beginPath();
+      ctx.moveTo(-2, -57);
+      ctx.lineTo(-9, -64 + wave * 0.25);
+      ctx.lineTo(4, -58);
+      ctx.closePath();
+      ctx.fill();
+
+      // Co-op sword arc on attack
+      if (action === 'attack') {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.92)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(12, -26, 36, -Math.PI * 0.55, Math.PI * 0.35);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(245, 210, 156, 0.85)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(14, -26, 39, -Math.PI * 0.48, Math.PI * 0.28);
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        // Resting spectral blade
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.85)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(8, -26);
+        ctx.lineTo(24, -14);
+        ctx.stroke();
+      }
+
+      // Golden flask aura on heal
+      if (action === 'heal') {
+        ctx.strokeStyle = 'rgba(253, 224, 71, 0.8)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(0, -28, 22 + Math.sin(t * 14) * 3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+
+      // Floating name tag + compact HP bar (always upright above head)
+      const labelY = py - 74 - (isDead ? -14 : 0);
+      const hpPct = clamp(peer.hp / Math.max(1, peer.maxHp), 0, 1);
+      const barW = 46;
+      const barH = 4;
+
+      ctx.save();
+      ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
+      const label = peer.name || (peer.role === 'host' ? 'Host' : 'Knight');
+      const tw = ctx.measureText(label).width;
+      const padX = 7;
+      const boxW = Math.max(barW + 8, tw + padX * 2);
+
+      // Subtle translucent obsidian pill behind name tag
+      ctx.fillStyle = 'rgba(10, 14, 18, 0.78)';
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(px - boxW / 2, labelY - 14, boxW, 20, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#e0f2fe';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, px, labelY - 4);
+
+      // Tiny partner HP bar
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.fillRect(px - barW / 2, labelY + 9, barW, barH);
+      ctx.fillStyle =
+        hpPct > 0.5 ? '#34d399' : hpPct > 0.25 ? '#fbbf24' : '#f87171';
+      ctx.fillRect(px - barW / 2, labelY + 9, barW * hpPct, barH);
       ctx.restore();
     }
   }
@@ -7670,8 +8794,10 @@ export class SoulsEngine {
         const innerR = Math.max(6, outerR - belly);
         const span = 1.35;
 
-        ctx.shadowColor = s.color;
-        ctx.shadowBlur = 14;
+        if (this.getGraphicsQuality() === 'high') {
+          ctx.shadowColor = s.color;
+          ctx.shadowBlur = 18;
+        }
         ctx.fillStyle = s.color;
         ctx.beginPath();
         ctx.arc(0, 0, outerR, -span, span, false);
@@ -7718,16 +8844,21 @@ export class SoulsEngine {
   }
 
   private drawParticles(ctx: CanvasRenderingContext2D): void {
+    const gq = this.getGraphicsQuality();
     for (const p of this.particles) {
       const a = clamp(p.life / p.maxLife, 0, 1) * p.alpha;
       ctx.save();
       ctx.globalAlpha = a;
-      const spd = Math.hypot(p.vx, p.vy);
+      const spd = gq === 'low' ? 0 : Math.hypot(p.vx, p.vy);
       if (spd > 135) {
         // High-velocity spark streaks for crisp impact feedback
         const nx = p.vx / spd;
         const ny = p.vy / spd;
-        const len = Math.min(18, spd * 0.048);
+        const len = Math.min(gq === 'high' ? 22 : 18, spd * 0.048);
+        if (gq === 'high') {
+          ctx.shadowColor = p.color;
+          ctx.shadowBlur = 8;
+        }
         ctx.strokeStyle = p.color;
         ctx.lineWidth = p.size * 0.9;
         ctx.lineCap = 'round';
@@ -9240,16 +10371,9 @@ export class SoulsEngine {
         if (this.bossActive && !b.dead) {
           const dist = Math.hypot(b.x - g.x, b.y - b.h * 0.5 - g.y);
           if (dist <= g.radius + b.w * 0.4) {
-            b.hp = Math.max(0, b.hp - tickDmg);
-            b.hitFlash = 0.4;
-            this.damageDealt += tickDmg;
-            this.spawnDmgNumber(b.x, b.y - b.h - 12, `${tickDmg}`, '#bef264', 0.92);
-            this.applyBossDaze(20);
-            if (b.phase === 1 && b.hp > 0 && b.hp <= b.maxHp * b.def.phaseTwoThreshold) {
-              this.startPhaseTwo();
-            }
-            if (b.hp <= 0) {
-              this.handleBossDefeat();
+            this.damageBoss(tickDmg, 0, false);
+            if (this.coopRole !== 'guest') {
+              this.applyBossDaze(20);
             }
           }
         }
@@ -9258,12 +10382,21 @@ export class SoulsEngine {
   }
 
   private drawGasClouds(ctx: CanvasRenderingContext2D): void {
+    const gq = this.getGraphicsQuality();
     for (const g of this.gasClouds) {
       const fade = clamp(g.life / Math.min(0.85, g.maxLife), 0, 1);
       const expand = 1 - Math.pow(clamp(g.life / g.maxLife, 0, 1), 3) * 0.25;
       const rad = g.radius * expand;
       ctx.save();
       ctx.globalAlpha = fade * 0.62;
+      if (gq === 'low') {
+        ctx.fillStyle = 'rgba(132, 204, 22, 0.36)';
+        ctx.beginPath();
+        ctx.ellipse(g.x, g.y, rad * 0.92, rad * 0.62, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        continue;
+      }
       const base = ctx.createRadialGradient(g.x, g.y, 8, g.x, g.y, rad);
       base.addColorStop(0, 'rgba(190, 242, 100, 0.52)');
       base.addColorStop(0.5, 'rgba(132, 204, 22, 0.34)');
@@ -9275,7 +10408,8 @@ export class SoulsEngine {
       ctx.fill();
 
       // Swirling miasma lobes
-      for (let i = 0; i < 4; i++) {
+      const lobeCount = gq === 'high' ? 5 : 2;
+      for (let i = 0; i < lobeCount; i++) {
         const ang = this.ambientTime * (1.2 + i * 0.25) + g.seed + i * 1.57;
         const ox = Math.cos(ang) * rad * 0.34;
         const oy = Math.sin(ang * 1.2) * rad * 0.2;

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { GraphicsQualityId } from '../game/types';
 
 interface Ember {
   x: number;
@@ -14,6 +15,7 @@ interface Ember {
 
 interface TitleCanvasProps {
   className?: string;
+  graphicsQuality?: GraphicsQualityId;
 }
 
 /**
@@ -22,7 +24,7 @@ interface TitleCanvasProps {
  * lone knight silhouette with wind-driven crimson cloak & glowing planted blade,
  * rim lighting, flickering braziers, drifting mist, and rising embers.
  */
-export function TitleCanvas({ className = '' }: TitleCanvasProps) {
+export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: TitleCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -35,9 +37,13 @@ export function TitleCanvas({ className = '' }: TitleCanvasProps) {
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
+    const isLow = graphicsQuality === 'low';
+    const isHigh = graphicsQuality === 'high';
+    const maxDpr = isLow ? 1 : isHigh ? 2.5 : 1.5;
+
     let width = window.innerWidth;
     let height = window.innerHeight;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     let pointerX = 0;
     let pointerY = 0;
     let smoothPx = 0;
@@ -49,7 +55,7 @@ export function TitleCanvas({ className = '' }: TitleCanvasProps) {
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       canvas.width = Math.max(1, Math.floor(width * dpr));
       canvas.height = Math.max(1, Math.floor(height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -68,7 +74,8 @@ export function TitleCanvas({ className = '' }: TitleCanvasProps) {
       maxLife: 4.5 + Math.random() * 6.5,
       warm: Math.random() > 0.28,
     });
-    for (let i = 0; i < 68; i++) embers.push(spawnEmber(true));
+    const emberCount = isLow ? 0 : isHigh ? 68 : 34;
+    for (let i = 0; i < emberCount; i++) embers.push(spawnEmber(true));
 
     const onPointerMove = (e: PointerEvent) => {
       pointerX = (e.clientX / Math.max(1, width) - 0.5) * 2;
@@ -169,27 +176,30 @@ export function TitleCanvas({ className = '' }: TitleCanvasProps) {
       ctx.fill();
       ctx.restore();
 
-      // 4. Diagonal volumetric light shafts slicing through ruins
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < 4; i++) {
-        const offset = (i - 1.5) * width * 0.18 + Math.sin(time * 0.32 + i * 1.7) * 18;
-        const beamW = 70 + i * 26;
-        const bx = sunX + offset - smoothPx * 18;
-        const grad = ctx.createLinearGradient(bx, 0, bx - 120, height * 0.85);
-        grad.addColorStop(0, 'rgba(255, 184, 96, 0.055)');
-        grad.addColorStop(0.55, 'rgba(224, 118, 48, 0.03)');
-        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.moveTo(bx - beamW * 0.4, 0);
-        ctx.lineTo(bx + beamW * 0.4, 0);
-        ctx.lineTo(bx - 160 + beamW, height * 0.9);
-        ctx.lineTo(bx - 160 - beamW * 0.6, height * 0.9);
-        ctx.closePath();
-        ctx.fill();
+      // 4. Diagonal volumetric light shafts slicing through ruins (skipped on Low)
+      if (!isLow) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const rayCount = isHigh ? 4 : 2;
+        for (let i = 0; i < rayCount; i++) {
+          const offset = (i - (rayCount - 1) * 0.5) * width * 0.22 + Math.sin(time * 0.32 + i * 1.7) * 18;
+          const beamW = 70 + i * 26;
+          const bx = sunX + offset - smoothPx * 18;
+          const grad = ctx.createLinearGradient(bx, 0, bx - 120, height * 0.85);
+          grad.addColorStop(0, 'rgba(255, 184, 96, 0.055)');
+          grad.addColorStop(0.55, 'rgba(224, 118, 48, 0.03)');
+          grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.moveTo(bx - beamW * 0.4, 0);
+          ctx.lineTo(bx + beamW * 0.4, 0);
+          ctx.lineTo(bx - 160 + beamW, height * 0.9);
+          ctx.lineTo(bx - 160 - beamW * 0.6, height * 0.9);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
       }
-      ctx.restore();
 
       // 5. Distant cathedral skyline & broken needle spires (0.2x parallax)
       const p1x = -smoothPx * 20;
@@ -452,10 +462,12 @@ export function TitleCanvas({ className = '' }: TitleCanvasProps) {
 
       // Glowing visor slit
       ctx.fillStyle = '#fff0b8';
-      ctx.shadowColor = '#f5a642';
-      ctx.shadowBlur = 10;
+      if (isHigh) {
+        ctx.shadowColor = '#f5a642';
+        ctx.shadowBlur = 10;
+      }
       ctx.fillRect(-5, -89, 10, 2.2);
-      ctx.shadowBlur = 0;
+      if (isHigh) ctx.shadowBlur = 0;
 
       // Planted colossal glowing ember greatsword in front
       const sx = -26;
@@ -538,7 +550,7 @@ export function TitleCanvas({ className = '' }: TitleCanvasProps) {
       window.removeEventListener('resize', resize);
       window.removeEventListener('pointermove', onPointerMove);
     };
-  }, []);
+  }, [graphicsQuality]);
 
   return (
     <canvas

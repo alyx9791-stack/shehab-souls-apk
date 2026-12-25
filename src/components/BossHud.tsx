@@ -59,6 +59,11 @@ interface BossHudProps {
   onToggleFullscreen: () => void;
   onOpenMap: () => void;
   onPause: () => void;
+  activeRoomCode?: string | null;
+  activeRoomConnected?: boolean;
+  activeRoomPeerCount?: number;
+  activeRoomMaxPeers?: number;
+  onOpenRoom?: () => void;
 }
 
 function formatTime(sec: number): string {
@@ -83,6 +88,11 @@ export function BossHud({
   onToggleFullscreen,
   onOpenMap,
   onPause,
+  activeRoomCode,
+  activeRoomConnected,
+  activeRoomPeerCount,
+  activeRoomMaxPeers,
+  onOpenRoom,
 }: BossHudProps) {
   const t = getUiStrings(lang);
   const w = getWorldStrings(lang);
@@ -352,6 +362,29 @@ export function BossHud({
             <span className="hidden lg:inline font-mono-num text-[10px] sm:text-[11px] text-[#b8ae9f] me-0.5">
               {formatTime(hud.playTimeSec)}
             </span>
+            {activeRoomCode && onOpenRoom && (
+              <button
+                type="button"
+                onClick={onOpenRoom}
+                aria-label={`${lang === 'ar' ? 'الغرفة' : 'Room'} ${activeRoomCode}`}
+                title={`${lang === 'ar' ? 'الغرفة' : 'Room'} ${activeRoomCode}`}
+                className="flex h-7 sm:h-8 px-1.5 sm:px-2 items-center gap-1 border border-[#c69a52]/65 bg-[#1b150e]/88 text-[#f5d29c] hover:border-[#e6b355] hover:text-white transition-colors font-mono-num text-[10px] sm:text-[11px] tracking-wider shrink-0"
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                    activeRoomConnected
+                      ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]'
+                      : 'bg-amber-400 animate-pulse'
+                  }`}
+                />
+                <span>{activeRoomCode}</span>
+                {activeRoomPeerCount !== undefined && (
+                  <span className="text-[#c8bfb0] text-[9px] sm:text-[10px]">
+                    {activeRoomPeerCount}/{activeRoomMaxPeers ?? 2}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenMap}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  Cloud,
   Compass,
   Flame,
   Globe,
@@ -21,9 +22,11 @@ import {
 import { BossHud } from './components/BossHud';
 import { BossRushModal, BossRushVictoryModal, NgPlusModal } from './components/BossRushModal';
 import { LoadoutModal } from './components/BuildLoadoutPanels';
+import { DefeatModal } from './components/DefeatModal';
 import { DifficultyModal } from './components/DifficultyModal';
 import { LanguageSwitcherModal } from './components/LanguageSwitcher';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
+import { OnlineModal } from './components/OnlineModal';
 import { OwnerAdminModal, OwnerPasscodeModal } from './components/OwnerAdminModals';
 import { ShrineView } from './components/ShrineView';
 import { TitleCanvas } from './components/TitleCanvas';
@@ -63,6 +66,7 @@ import {
   SWORD_SKINS,
 } from './game/progression';
 import { createFreshSave, loadSaveData, persistSaveData } from './game/storage';
+import { RoomSnapshot, roomsService } from './services/rooms';
 import {
   getActualOrientation,
   isFullscreenActive,
@@ -79,6 +83,7 @@ import {
   DifficultyId,
   GameScreen,
   getUpgradeRequirement,
+  GraphicsQualityId,
   GuiltEffigy,
   HudSnapshot,
   LanguageCode,
@@ -101,6 +106,7 @@ import {
   detectBrowserLanguage,
   formatStr,
   getBossLocalized,
+  getCharacterSkinName,
   getDifficultyText,
   getExpansionStrings,
   getKeyLabel,
@@ -178,6 +184,8 @@ export default function App() {
   const [adminState, setAdminState] = useState<OwnerAdminState>(() => loadOwnerAdminState());
   const [passcodeModalOpen, setPasscodeModalOpen] = useState<boolean>(false);
   const [adminModalOpen, setAdminModalOpen] = useState<boolean>(false);
+  const [onlineModalOpen, setOnlineModalOpen] = useState<boolean>(false);
+  const [roomSnap, setRoomSnap] = useState<RoomSnapshot>(() => roomsService.getSnapshot());
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -191,6 +199,12 @@ export default function App() {
   langRef.current = lang;
   const adminStateRef = useRef<OwnerAdminState>(adminState);
   adminStateRef.current = adminState;
+  const hudRef = useRef<HudSnapshot | null>(hud);
+  hudRef.current = hud;
+  const defeatContextRef = useRef(defeatContext);
+  defeatContextRef.current = defeatContext;
+  const roomSnapRef = useRef<RoomSnapshot>(roomSnap);
+  roomSnapRef.current = roomSnap;
 
   useEffect(() => {
     document.documentElement.lang = langMeta.code;
@@ -206,6 +220,109 @@ export default function App() {
       return next;
     });
   }, []);
+
+  const activeCoopRole: 'solo' | 'host' | 'guest' =
+    roomSnap.room && roomSnap.room.mode === 'online'
+      ? roomSnap.room.role === 'host'
+        ? 'host'
+        : 'guest'
+      : 'solo';
+  const coopRoleRef = useRef<'solo' | 'host' | 'guest'>(activeCoopRole);
+  coopRoleRef.current = activeCoopRole;
+
+  useEffect(() => {
+    const cleanup = roomsService.init();
+    const unsub = roomsService.subscribe(setRoomSnap);
+    const unsubPeers = roomsService.subscribePeers((peers) => {
+      engineRef.current?.setRemotePeers(peers);
+    });
+    const unsubBossState = roomsService.subscribeBossState((boss) => {
+      engineRef.current?.applyRemoteBossState(boss);
+    });
+    const unsubBossEvent = roomsService.subscribeBossEvent((ev) => {
+      engineRef.current?.applyRemoteBossEvent(ev);
+    });
+    const unsubBossHit = roomsService.subscribeBossHit((hit) => {
+      engineRef.current?.applyRemoteBossHit(hit);
+    });
+    return () => {
+      unsubBossHit();
+      unsubBossEvent();
+      unsubBossState();
+      unsubPeers();
+      unsub();
+      cleanup();
+    };
+  }, []);
+
+  // Keep engine co-op role & callbacks synced with active room state
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setCoopRole(activeCoopRole);
+    engine.setCoopCallbacks({
+      onBossEvent: (ev) => roomsService.sendBossEvent(ev),
+      onBossHit: (hit) => roomsService.sendBossHit(hit),
+      onBossStateImmediate: (boss) => roomsService.sendBossState(boss, true),
+    });
+    if (activeCoopRole === 'guest') {
+      const latest = roomsService.getLatestBoss();
+      if (latest) engine.applyRemoteBossState(latest);
+    }
+  }, [activeCoopRole, roomSnap.room?.code]);
+
+  // Derive concise display name for the player's co-op knight tag
+  const localCoopName = getCharacterSkinName(lang, save.equippedSkin);
+  const localCoopNameRef = useRef<string>(localCoopName);
+  localCoopNameRef.current = localCoopName;
+
+  // 16-18 Hz real-time co-op state & host-authoritative boss sync (only runs inside an active online room)
+  useEffect(() => {
+    if (!roomSnap.room || roomSnap.room.mode !== 'online') return;
+    if (screen !== 'FIGHTING' && screen !== 'PAUSED' && screen !== 'SHRINE') return;
+    const isHost = roomSnap.room.role === 'host';
+
+    const timer = window.setInterval(() => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const local = engine.getLocalSyncState();
+      if (local) {
+        roomsService.sendLocalState({
+          name: localCoopNameRef.current,
+          ...local,
+        });
+      }
+      if (isHost) {
+        roomsService.sendBossState(engine.getBossSyncState());
+      }
+    }, 60);
+
+    return () => window.clearInterval(timer);
+  }, [roomSnap.room?.code, roomSnap.room?.mode, roomSnap.room?.role, screen]);
+
+  // Brief non-blocking HUD toast on live room events (Peer Joined / Peer Left / Reconnecting)
+  const lastRoomEventSeqRef = useRef<number>(0);
+  useEffect(() => {
+    const ev = roomSnap.lastEvent;
+    if (!ev || ev.seq === lastRoomEventSeqRef.current) return;
+    lastRoomEventSeqRef.current = ev.seq;
+    if (screen !== 'FIGHTING') return;
+    const isAr = langRef.current === 'ar';
+    const msg =
+      ev.kind === 'peer_joined'
+        ? isAr ? 'انضم صديقك إلى الغرفة!' : 'Peer joined your room!'
+        : ev.kind === 'peer_left'
+          ? isAr ? 'غادر اللاعب الغرفة.' : 'Peer left the room.'
+          : ev.kind === 'reconnecting'
+            ? isAr ? 'جارٍ إعادة الاتصال بالغرفة…' : 'Reconnecting to room…'
+            : ev.kind === 'closed'
+              ? isAr ? 'تم إغلاق الغرفة من قِبل المضيف.' : 'Host closed the room.'
+              : '';
+    if (!msg) return;
+    setViewportToast(msg);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setViewportToast(null), 3500);
+  }, [roomSnap.lastEvent, screen]);
 
   useEffect(() => {
     const syncViewport = () => {
@@ -514,6 +631,20 @@ export default function App() {
           xp: droppedGuilt ? Math.max(0, prev.xp - (droppedGuilt.xp ?? 0)) : prev.xp,
           guilt: droppedGuilt ?? (prev.guilt ? null : null),
         }));
+        if (roomSnapRef.current.room?.mode === 'online' && engineRef.current) {
+          const local = engineRef.current.getLocalSyncState();
+          if (local) {
+            roomsService.sendLocalState(
+              {
+                name: localCoopNameRef.current,
+                ...local,
+                action: 'dead',
+                hp: 0,
+              },
+              true
+            );
+          }
+        }
       },
       onPlayTimeTick: (deltaSec) => {
         updateSave((prev) => ({ ...prev, playTimeSec: prev.playTimeSec + deltaSec }));
@@ -524,6 +655,16 @@ export default function App() {
       godMode: adminStateRef.current.godMode,
       oneHitKill: adminStateRef.current.oneHitKill,
     });
+    engine.setCoopRole(coopRoleRef.current);
+    engine.setCoopCallbacks({
+      onBossEvent: (ev) => roomsService.sendBossEvent(ev),
+      onBossHit: (hit) => roomsService.sendBossHit(hit),
+      onBossStateImmediate: (boss) => roomsService.sendBossState(boss, true),
+    });
+    if (coopRoleRef.current === 'guest') {
+      const latestBoss = roomsService.getLatestBoss();
+      if (latestBoss) engine.applyRemoteBossState(latestBoss);
+    }
 
     const handleResize = () => engine.resize();
     window.addEventListener('resize', handleResize);
@@ -769,7 +910,8 @@ export default function App() {
           chosen,
           saveRef.current.language,
           saveRef.current.muted,
-          saveRef.current.orientationMode ?? 'auto'
+          saveRef.current.orientationMode ?? 'auto',
+          saveRef.current.graphicsQuality ?? 'medium'
         );
         persistSaveData(fresh);
         setSave(fresh);
@@ -811,27 +953,22 @@ export default function App() {
       setDefeatContext(null);
       setMapOpenFrom(null);
       setScreen('FIGHTING');
-      requestAnimationFrame(() => {
-        engineRef.current?.resize();
-        engineRef.current?.restoreAtShrine(nextSave, target);
-      });
+      engineRef.current?.restoreAtShrine(nextSave, target);
     },
     []
   );
 
   const handleRetryBossArena = useCallback(() => {
-    const targetRoomId = defeatContext?.roomId ?? hud?.roomId ?? saveRef.current.currentRoomId;
+    const targetRoomId =
+      defeatContextRef.current?.roomId ?? hudRef.current?.roomId ?? saveRef.current.currentRoomId;
     soundEngine.unlock();
     soundEngine.playUiTick();
     keysRef.current.clear();
     setDefeatContext(null);
     setMapOpenFrom(null);
     setScreen('FIGHTING');
-    requestAnimationFrame(() => {
-      engineRef.current?.resize();
-      engineRef.current?.retryBossArena(saveRef.current, targetRoomId);
-    });
-  }, [defeatContext, hud?.roomId]);
+    engineRef.current?.retryBossArena(saveRef.current, targetRoomId);
+  }, []);
 
   const handleResumeFromShrine = useCallback(() => {
     soundEngine.playUiTick();
@@ -852,6 +989,108 @@ export default function App() {
     engineRef.current?.setPaused(false);
     setScreen('FIGHTING');
   }, []);
+
+  const handleEnterGameFromRoom = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playUiTick();
+    setOnlineModalOpen(false);
+    const activeRoom = roomsService.getSnapshot().room;
+    const targetRoomId =
+      activeRoom?.role === 'guest' && activeRoom.hostRoomId
+        ? activeRoom.hostRoomId
+        : undefined;
+
+    const syncGuestBossAfterEnter = () => {
+      if (activeRoom?.role === 'guest') {
+        window.setTimeout(() => {
+          const latest = roomsService.getLatestBoss();
+          if (latest) engineRef.current?.applyRemoteBossState(latest);
+        }, 80);
+      }
+    };
+
+    if (screen === 'TITLE') {
+      if (saveRef.current.startedWorld || saveRef.current.defeatedBosses.length > 0) {
+        enterWorld(
+          saveRef.current,
+          targetRoomId ?? saveRef.current.currentRoomId,
+          false
+        );
+      } else {
+        const fresh = createFreshSave(
+          saveRef.current.difficulty ?? 'penitent',
+          saveRef.current.language,
+          saveRef.current.muted,
+          saveRef.current.orientationMode ?? 'auto',
+          saveRef.current.graphicsQuality ?? 'medium'
+        );
+        if (targetRoomId) {
+          fresh.currentRoomId = targetRoomId;
+          if (!fresh.discoveredRooms.includes(targetRoomId)) {
+            fresh.discoveredRooms.push(targetRoomId);
+          }
+        }
+        persistSaveData(fresh);
+        setSave(fresh);
+        saveRef.current = fresh;
+        setActiveShrineId(fresh.lastShrineId);
+        setLastGuiltDrop(null);
+        enterWorld(fresh, targetRoomId ?? fresh.currentRoomId, true);
+      }
+      syncGuestBossAfterEnter();
+      return;
+    }
+    if (screen === 'PAUSED') {
+      if (targetRoomId && hud?.roomId && targetRoomId !== hud.roomId) {
+        enterWorld(saveRef.current, targetRoomId, false);
+        syncGuestBossAfterEnter();
+        return;
+      }
+      resumeFight();
+      syncGuestBossAfterEnter();
+      return;
+    }
+    if (screen === 'FIGHTING') {
+      engineRef.current?.setPaused(false);
+      syncGuestBossAfterEnter();
+    }
+  }, [enterWorld, hud?.roomId, resumeFight, screen]);
+
+  const handleOpenRoomFromHud = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playUiTick();
+    engineRef.current?.setPaused(true);
+    setOnlineModalOpen(true);
+  }, []);
+
+  const handleCloseOnlineModal = useCallback(() => {
+    setOnlineModalOpen(false);
+    if (
+      screen === 'FIGHTING' &&
+      !mapOpenFrom &&
+      !diffModalMode &&
+      !langModalOpen &&
+      !wardrobeOpen &&
+      !loadoutOpen &&
+      !bossRushModalOpen &&
+      !ngPlusModalOpen &&
+      !passcodeModalOpen &&
+      !adminModalOpen
+    ) {
+      engineRef.current?.setPaused(false);
+    }
+  }, [
+    adminModalOpen,
+    bossRushModalOpen,
+    diffModalMode,
+    langModalOpen,
+    loadoutOpen,
+    mapOpenFrom,
+    ngPlusModalOpen,
+    passcodeModalOpen,
+    screen,
+    wardrobeOpen,
+  ]);
 
   const handleQuitToTitle = useCallback(() => {
     soundEngine.playUiTick();
@@ -904,6 +1143,16 @@ export default function App() {
       current === 'auto' ? 'landscape' : current === 'landscape' ? 'portrait' : 'auto';
     void handleSetOrientation(next);
   }, [handleSetOrientation]);
+
+  const handleSetGraphicsQuality = useCallback(
+    (quality: GraphicsQualityId) => {
+      soundEngine.unlock();
+      soundEngine.playUiTick();
+      updateSave((prev) => ({ ...prev, graphicsQuality: quality }));
+      requestAnimationFrame(() => engineRef.current?.resize());
+    },
+    [updateSave]
+  );
 
   const handleToggleFullscreen = useCallback(async () => {
     soundEngine.unlock();
@@ -1351,7 +1600,8 @@ export default function App() {
       saveRef.current.difficulty,
       saveRef.current.language,
       saveRef.current.muted,
-      saveRef.current.orientationMode ?? 'auto'
+      saveRef.current.orientationMode ?? 'auto',
+      saveRef.current.graphicsQuality ?? 'medium'
     );
     const nextSave: SaveData = {
       ...fresh,
@@ -1821,7 +2071,7 @@ export default function App() {
       {/* TITLE SCREEN */}
       {screen === 'TITLE' && (
         <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden">
-          <TitleCanvas />
+          <TitleCanvas graphicsQuality={save.graphicsQuality ?? 'medium'} />
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080706]/88 via-transparent to-[#080706]/62" />
 
           <div className="relative pt-[max(20px,calc(env(safe-area-inset-top)+12px))] px-5 sm:px-8 flex items-center justify-between gap-3">
@@ -1941,8 +2191,8 @@ export default function App() {
                 )}
               </div>
 
-              {hasExistingProgress && (
-                <div className="flex flex-wrap items-center justify-center gap-2 w-full">
+              <div className="flex flex-wrap items-center justify-center gap-2 w-full">
+                {hasExistingProgress && (
                   <button
                     type="button"
                     onClick={() => setBossRushModalOpen(true)}
@@ -1951,18 +2201,38 @@ export default function App() {
                     <Swords className="h-3.5 w-3.5 text-[#f5c784] shrink-0" />
                     <span>{e.bossRushBtn}</span>
                   </button>
-                  {save.defeatedBosses.includes('cinderlord') && (
-                    <button
-                      type="button"
-                      onClick={() => setNgPlusModalOpen(true)}
-                      className="flex-1 min-h-[42px] px-4 obsidian-btn-secondary text-xs sm:text-sm font-medium whitespace-nowrap flex items-center justify-center gap-1.5 border-[#e89552]/65 text-[#f5d29c]"
-                    >
-                      <Flame className="h-3.5 w-3.5 text-[#f5b971] shrink-0" />
-                      <span>{formatStr(e.ngPlusBtn, { n: save.ngPlusCycle + 1 })}</span>
-                    </button>
-                  )}
-                </div>
-              )}
+                )}
+                {hasExistingProgress && save.defeatedBosses.includes('cinderlord') && (
+                  <button
+                    type="button"
+                    onClick={() => setNgPlusModalOpen(true)}
+                    className="flex-1 min-h-[42px] px-4 obsidian-btn-secondary text-xs sm:text-sm font-medium whitespace-nowrap flex items-center justify-center gap-1.5 border-[#e89552]/65 text-[#f5d29c]"
+                  >
+                    <Flame className="h-3.5 w-3.5 text-[#f5b971] shrink-0" />
+                    <span>{formatStr(e.ngPlusBtn, { n: save.ngPlusCycle + 1 })}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setOnlineModalOpen(true)}
+                  className="flex-1 min-h-[42px] px-4 obsidian-btn-secondary text-xs sm:text-sm font-medium whitespace-nowrap flex items-center justify-center gap-1.5"
+                >
+                  <Cloud className="h-3.5 w-3.5 text-[#d99b4c] shrink-0" />
+                  <span>
+                    {lang === 'ar' ? 'الأونلاين' : 'Online'}
+                    {roomSnap.room ? ` · ${roomSnap.room.code}` : ''}
+                  </span>
+                  <span
+                    className={`h-2 w-2 rounded-full shrink-0 ${
+                      roomSnap.room?.status === 'connected' || roomSnap.connection === 'online'
+                        ? 'bg-emerald-400'
+                        : roomSnap.room || roomSnap.connection === 'connecting'
+                          ? 'bg-amber-400 animate-pulse'
+                          : 'bg-zinc-500'
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1978,6 +2248,7 @@ export default function App() {
             orientationMode={orientationMode}
             isFullscreen={isFullscreen}
             onSetOrientation={handleSetOrientation}
+            onSetGraphicsQuality={handleSetGraphicsQuality}
             onToggleFullscreen={handleToggleFullscreen}
             onUpgradeStat={handleUpgradeStat}
             onEquipRelic={handleEquipRelic}
@@ -2022,6 +2293,13 @@ export default function App() {
               engineRef.current?.setPaused(true);
               setScreen('PAUSED');
             }}
+            activeRoomCode={roomSnap.room?.code ?? null}
+            activeRoomConnected={
+              roomSnap.room?.status === 'connected' && roomSnap.connection === 'online'
+            }
+            activeRoomPeerCount={roomSnap.room?.peerCount}
+            activeRoomMaxPeers={roomSnap.room?.maxPeers}
+            onOpenRoom={handleOpenRoomFromHud}
           />
           <TouchControls
             visible={
@@ -2036,7 +2314,8 @@ export default function App() {
               !bossRushModalOpen &&
               !ngPlusModalOpen &&
               !passcodeModalOpen &&
-              !adminModalOpen
+              !adminModalOpen &&
+              !onlineModalOpen
             }
             lang={lang}
             flasks={hud.flasks}
@@ -2163,6 +2442,26 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => setOnlineModalOpen(true)}
+                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2"
+              >
+                <Cloud className="h-4 w-4 text-[#d99b4c]" />
+                <span>
+                  {lang === 'ar' ? 'الأونلاين' : 'Online'}
+                  {roomSnap.room ? ` · ${roomSnap.room.code}` : ''}
+                </span>
+                <span
+                  className={`h-2 w-2 rounded-full shrink-0 ${
+                    roomSnap.room?.status === 'connected' || roomSnap.connection === 'online'
+                      ? 'bg-emerald-400'
+                      : roomSnap.room || roomSnap.connection === 'connecting'
+                        ? 'bg-amber-400 animate-pulse'
+                        : 'bg-zinc-500'
+                  }`}
+                />
+              </button>
+              <button
+                type="button"
                 onClick={() => setDiffModalMode('change')}
                 className="min-h-[44px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2"
               >
@@ -2193,6 +2492,39 @@ export default function App() {
                           <RotateCw className="h-3 w-3 shrink-0" />
                         )}
                         <span className="truncate">{getOrientationLabel(lang, mode)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="flex flex-col gap-1.5 border border-[#c69a52]/18 bg-[#0e0c0a]/70 p-2.5 text-start">
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <span className="text-[11px] text-[#a89f91]">{t.graphicsQuality}</span>
+                  <span className="text-[11px] text-[#d99b4c]">
+                    {save.graphicsQuality === 'low'
+                      ? t.graphicsLow
+                      : save.graphicsQuality === 'high'
+                        ? t.graphicsHigh
+                        : t.graphicsMedium}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(['low', 'medium', 'high'] as GraphicsQualityId[]).map((qual) => {
+                    const active = (save.graphicsQuality ?? 'medium') === qual;
+                    const label =
+                      qual === 'low' ? t.graphicsLow : qual === 'high' ? t.graphicsHigh : t.graphicsMedium;
+                    return (
+                      <button
+                        key={qual}
+                        type="button"
+                        onClick={() => handleSetGraphicsQuality(qual)}
+                        className={`min-h-[34px] px-1.5 text-[11px] border transition-colors flex items-center justify-center ${
+                          active
+                            ? 'border-[#d99b4c]/85 bg-[#2a1f14] text-[#f5d29c]'
+                            : 'border-[#3f372e]/70 bg-[#110f0d] text-[#b8ae9f] hover:border-[#6e604f]'
+                        }`}
+                      >
+                        <span className="truncate">{label}</span>
                       </button>
                     );
                   })}
@@ -2239,66 +2571,20 @@ export default function App() {
       )}
 
       {/* DEFEAT / RESPAWN MODAL */}
-      {screen === 'DEFEAT' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/84 backdrop-blur-sm p-4 sm:p-5">
-          <div className="w-full max-w-md obsidian-panel-crimson animate-panel-enter p-5 sm:p-8 flex flex-col gap-4 sm:gap-5 text-center max-h-[92dvh] overflow-y-auto no-scrollbar">
-            <div>
-              <h2 className="font-display text-2xl sm:text-4xl font-semibold tracking-[0.16em] text-[#d64538]">
-                {w.youFallenBanner}
-              </h2>
-              <p className="text-xs sm:text-sm text-[#c7b9a8] mt-1.5">
-                {defeatContext?.wasBossFight
-                  ? `${getBossLocalized(lang, defeatContext.bossId).name} · ${getBossLocalized(lang, defeatContext.bossId).title}`
-                  : t.youDied}
-              </p>
-              <div className="editorial-divider mt-3" />
-            </div>
-
-            {lastGuiltDrop && (
-              <div className="flex flex-col items-center justify-center gap-1 text-xs sm:text-sm font-mono-num text-[#7ce2ff] border-y border-[#3d4d57]/70 py-2.5">
-                <div className="inline-flex items-center gap-2">
-                  <Flame className="h-4 w-4 shrink-0" />
-                  <span>
-                    {formatStr(w.guiltDropped, { n: lastGuiltDrop.embers.toLocaleString() })}
-                    {lastGuiltDrop.xp ? ` · ${lastGuiltDrop.xp} XP` : ''}
-                  </span>
-                </div>
-                {shadeLostOnLastDeath && (
-                  <span className="text-[11px] text-[#e07b6c]">{e.shadeLostPrev}</span>
-                )}
-              </div>
-            )}
-
-            <div className="flex flex-col gap-2.5">
-              <button
-                type="button"
-                onClick={() => handleRespawnAtShrine(save.lastShrineId)}
-                className="min-h-[48px] w-full obsidian-btn-primary font-display text-sm font-semibold tracking-[0.12em] flex items-center justify-center gap-2"
-              >
-                <RotateCcw className="h-4 w-4 shrink-0" />
-                {w.respawnShrine}
-              </button>
-              {defeatContext?.wasBossFight && !hud?.bossRushActive && (
-                <button
-                  type="button"
-                  onClick={handleRetryBossArena}
-                  className="min-h-[46px] w-full obsidian-btn-secondary font-display text-sm font-semibold tracking-[0.1em] flex items-center justify-center gap-2"
-                >
-                  <Swords className="h-4 w-4 shrink-0" />
-                  {w.retryBossArena}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleQuitToTitle}
-                className="min-h-[42px] w-full obsidian-btn-ghost text-sm"
-              >
-                {w.quitToTitle}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <DefeatModal
+        open={screen === 'DEFEAT'}
+        lang={lang}
+        wasBossFight={Boolean(defeatContext?.wasBossFight)}
+        bossId={defeatContext?.bossId ?? hud?.bossId ?? null}
+        guiltEmbers={lastGuiltDrop ? lastGuiltDrop.embers : null}
+        guiltXp={lastGuiltDrop?.xp ?? null}
+        shadeLostOnLastDeath={shadeLostOnLastDeath}
+        bossRushActive={Boolean(hud?.bossRushActive)}
+        lastShrineId={save.lastShrineId}
+        onRespawnAtShrine={handleRespawnAtShrine}
+        onRetryBossArena={handleRetryBossArena}
+        onQuitToTitle={handleQuitToTitle}
+      />
 
       {/* FINAL VICTORY MODAL (after Cinderheart / Boss #30) */}
       {screen === 'VICTORY' && (
@@ -2597,6 +2883,17 @@ export default function App() {
         currentLang={lang}
         onSelect={handleSelectLanguage}
         onClose={() => setLangModalOpen(false)}
+      />
+
+      {/* Room Modal (Create / Join) */}
+      <OnlineModal
+        open={onlineModalOpen}
+        lang={lang}
+        playerName={localCoopName}
+        playerSkin={save.equippedSkin}
+        currentRoomId={hud?.roomId ?? save.currentRoomId}
+        onEnterGame={handleEnterGameFromRoom}
+        onClose={handleCloseOnlineModal}
       />
       </div>
     </div>

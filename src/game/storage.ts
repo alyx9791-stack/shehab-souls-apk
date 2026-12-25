@@ -5,6 +5,7 @@ import {
   CharacterSkinId,
   CharmId,
   DifficultyId,
+  GraphicsQualityId,
   KeyId,
   LanguageCode,
   NpcId,
@@ -178,7 +179,8 @@ export function createFreshSave(
   difficulty: DifficultyId,
   language?: LanguageCode,
   muted = false,
-  orientationMode: OrientationMode = 'auto'
+  orientationMode: OrientationMode = 'auto',
+  graphicsQuality: GraphicsQualityId = 'medium'
 ): SaveData {
   return {
     ...DEFAULT_SAVE,
@@ -234,6 +236,7 @@ export function createFreshSave(
     language,
     muted,
     orientationMode,
+    graphicsQuality,
   };
 }
 
@@ -270,6 +273,39 @@ export function loadSaveData(): SaveData {
       };
     }
     const parsed = JSON.parse(raw) as Partial<SaveData>;
+    return sanitizeSaveData(parsed);
+  } catch {
+    return {
+      ...DEFAULT_SAVE,
+      stats: { ...DEFAULT_SAVE.stats },
+      defeatedBosses: [],
+      bestTimes: {},
+      discoveredRooms: ['courtyard_shrine'],
+      discoveredShrines: ['shrine_courtyard'],
+      collectedNodes: [],
+      brokenWalls: [],
+      openedShortcuts: [],
+      openedDoors: [],
+      unlockedKeys: [],
+      readLore: [],
+      unlockedPerks: [],
+      activePerks: [],
+      resources: { ...DEFAULT_RESOURCES },
+      unlockedSkins: ['ash_knight', 'anwar_abu_ras', 'adem_tichach', 'mohamed_el_muadal'],
+      unlockedSwordSkins: ['pilgrim_nail'],
+      openedChests: [],
+      questProgress: { ...DEFAULT_QUEST_PROGRESS },
+      claimedQuests: [],
+      unlockedRelics: [],
+      npcProgress: { ...DEFAULT_NPC_PROGRESS },
+    };
+  }
+}
+
+export function sanitizeSaveData(parsedRaw: unknown): SaveData {
+    const parsed = (
+      parsedRaw && typeof parsedRaw === 'object' ? parsedRaw : {}
+    ) as Partial<SaveData>;
     const stats: Record<StatKey, number> = {
       vigor: clampInt(parsed.stats?.vigor, 1, STAT_META.vigor.maxLevel),
       endurance: clampInt(parsed.stats?.endurance, 1, STAT_META.endurance.maxLevel),
@@ -595,40 +631,48 @@ export function loadSaveData(): SaveData {
         : [],
       graphicsQuality,
     };
-  } catch {
-    return {
-      ...DEFAULT_SAVE,
-      stats: { ...DEFAULT_SAVE.stats },
-      defeatedBosses: [],
-      bestTimes: {},
-      discoveredRooms: ['courtyard_shrine'],
-      discoveredShrines: ['shrine_courtyard'],
-      collectedNodes: [],
-      brokenWalls: [],
-      openedShortcuts: [],
-      openedDoors: [],
-      unlockedKeys: [],
-      readLore: [],
-      unlockedPerks: [],
-      activePerks: [],
-      resources: { ...DEFAULT_RESOURCES },
-      unlockedSkins: ['ash_knight', 'anwar_abu_ras', 'adem_tichach', 'mohamed_el_muadal'],
-      unlockedSwordSkins: ['pilgrim_nail'],
-      openedChests: [],
-      questProgress: { ...DEFAULT_QUEST_PROGRESS },
-      claimedQuests: [],
-      unlockedRelics: [],
-      npcProgress: { ...DEFAULT_NPC_PROGRESS },
-    };
-  }
 }
 
-export function persistSaveData(data: SaveData): void {
+let pendingSaveData: SaveData | null = null;
+let persistTimerId: number | null = null;
+let flushListenersAttached = false;
+
+export function flushPendingSaveData(): void {
+  if (persistTimerId !== null) {
+    window.clearTimeout(persistTimerId);
+    persistTimerId = null;
+  }
+  const toWrite = pendingSaveData;
+  if (!toWrite) return;
+  pendingSaveData = null;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(toWrite));
   } catch {
     // Ignore storage quota or private-mode errors gracefully
   }
+}
+
+function attachPersistFlushListeners(): void {
+  if (flushListenersAttached || typeof window === 'undefined') return;
+  flushListenersAttached = true;
+  window.addEventListener('pagehide', flushPendingSaveData);
+  window.addEventListener('beforeunload', flushPendingSaveData);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      flushPendingSaveData();
+    }
+  });
+}
+
+export function persistSaveData(data: SaveData): void {
+  if (typeof window === 'undefined') return;
+  attachPersistFlushListeners();
+  pendingSaveData = data;
+  if (persistTimerId !== null) return;
+  persistTimerId = window.setTimeout(() => {
+    persistTimerId = null;
+    flushPendingSaveData();
+  }, 0);
 }
 
 function clampInt(val: unknown, min: number, max: number): number {

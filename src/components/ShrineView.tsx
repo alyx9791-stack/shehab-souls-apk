@@ -400,40 +400,6 @@ export function ShrineView({
               </div>
             </div>
 
-            <div className="p-4 border border-[#3a332b] bg-[#141210] flex flex-col gap-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-[#f3ece0]">{t.graphicsQuality}</span>
-                <span className="text-xs text-[#d99b4c]">
-                  {save.graphicsQuality === 'low'
-                    ? t.graphicsLow
-                    : save.graphicsQuality === 'high'
-                      ? t.graphicsHigh
-                      : t.graphicsMedium}
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(['low', 'medium', 'high'] as GraphicsQualityId[]).map((qual) => {
-                  const active = (save.graphicsQuality ?? 'medium') === qual;
-                  const label =
-                    qual === 'low' ? t.graphicsLow : qual === 'high' ? t.graphicsHigh : t.graphicsMedium;
-                  return (
-                    <button
-                      key={qual}
-                      type="button"
-                      onClick={() => onSetGraphicsQuality?.(qual)}
-                      className={`min-h-[38px] px-2 text-xs border transition-colors flex items-center justify-center gap-1.5 ${
-                        active
-                          ? 'border-[#d99b4c] bg-[#2a1f14] text-[#f5d29c]'
-                          : 'border-[#332d26] bg-[#100e0c] text-[#b8ae9f] hover:border-[#6e604f]'
-                      }`}
-                    >
-                      <span className="truncate">{label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
             {/* Compact Progress Ledger */}
             <div className="lg:col-span-4 obsidian-card p-4 flex flex-col gap-3">
               <h3 className="font-display text-sm font-semibold tracking-wider text-[#e8c682] uppercase">
@@ -855,6 +821,40 @@ export function ShrineView({
                         <RotateCw className="h-3.5 w-3.5 shrink-0" />
                       )}
                       <span className="truncate">{getOrientationLabel(lang, mode)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-4 border border-[#3a332b] bg-[#141210] flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-medium text-[#f3ece0]">{t.graphicsQuality}</span>
+                <span className="text-xs text-[#d99b4c]">
+                  {save.graphicsQuality === 'low'
+                    ? t.graphicsLow
+                    : save.graphicsQuality === 'high'
+                      ? t.graphicsHigh
+                      : t.graphicsMedium}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['low', 'medium', 'high'] as GraphicsQualityId[]).map((qual) => {
+                  const active = (save.graphicsQuality ?? 'medium') === qual;
+                  const label =
+                    qual === 'low' ? t.graphicsLow : qual === 'high' ? t.graphicsHigh : t.graphicsMedium;
+                  return (
+                    <button
+                      key={qual}
+                      type="button"
+                      onClick={() => onSetGraphicsQuality(qual)}
+                      className={`min-h-[38px] px-2 text-xs border transition-colors flex items-center justify-center gap-1.5 ${
+                        active
+                          ? 'border-[#d99b4c] bg-[#2a1f14] text-[#f5d29c]'
+                          : 'border-[#332d26] bg-[#100e0c] text-[#b8ae9f] hover:border-[#6e604f]'
+                      }`}
+                    >
+                      <span className="truncate">{label}</span>
                     </button>
                   );
                 })}
