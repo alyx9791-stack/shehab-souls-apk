@@ -399,12 +399,69 @@ class RoomsService {
   private lastBossSyncSentMs = 0;
   private eventSource: EventSource | null = null;
   private eventSourceCode: string | null = null;
+  private reconnectTimer: number | null = null;
+  private reconnectAttempts = 0;
+  private readonly MAX_RECONNECT_ATTEMPTS = 3;
+  private readonly RECONNECT_TIMEOUT_MS = 10000;
+  private reconnectDeadlineTimer: number | null = null;
 
   constructor() {
     this.playerId = loadOrCreatePlayerId();
     this.room = loadSavedRoom();
     const cfg = getConfig();
     this.connection = cfg.configured && isBrowserOnline() ? 'online' : 'offline';
+  }
+
+  private clearReconnectTimers(): void {
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.reconnectDeadlineTimer !== null) {
+      window.clearTimeout(this.reconnectDeadlineTimer);
+      this.reconnectDeadlineTimer = null;
+    }
+  }
+
+  private scheduleReconnect(code: string): void {
+    if (!this.room || this.room.mode !== 'online' || this.room.code !== code) return;
+    if (!getConfig().configured || !isBrowserOnline()) {
+      this.clearReconnectTimers();
+      this.reconnectAttempts = 0;
+      this.connection = 'offline';
+      this.emit();
+      return;
+    }
+    if (this.reconnectAttempts >= this.MAX_RECONNECT_ATTEMPTS) {
+      this.clearReconnectTimers();
+      this.reconnectAttempts = 0;
+      this.connection = 'offline';
+      this.emit();
+      return;
+    }
+    if (this.reconnectTimer !== null) return;
+
+    this.reconnectAttempts += 1;
+    const delayMs = Math.min(4000, 1500 * this.reconnectAttempts);
+
+    if (this.reconnectDeadlineTimer === null) {
+      this.reconnectDeadlineTimer = window.setTimeout(() => {
+        this.reconnectDeadlineTimer = null;
+        if (this.connection === 'reconnecting' || this.connection === 'connecting') {
+          this.clearReconnectTimers();
+          this.disconnectEventStream();
+          this.reconnectAttempts = 0;
+          this.connection = 'offline';
+          this.emit();
+        }
+      }, this.RECONNECT_TIMEOUT_MS);
+    }
+
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.room || this.room.mode !== 'online' || this.room.code !== code) return;
+      void this.refreshRoom();
+    }, delayMs);
   }
 
   public init(): () => void {
@@ -414,6 +471,8 @@ class RoomsService {
     this.initialized = true;
 
     const handleOnline = () => {
+      this.clearReconnectTimers();
+      this.reconnectAttempts = 0;
       this.connection = getConfig().configured ? 'online' : 'offline';
       this.emit();
       if (this.room?.mode === 'online') {
@@ -422,6 +481,8 @@ class RoomsService {
       }
     };
     const handleOffline = () => {
+      this.clearReconnectTimers();
+      this.reconnectAttempts = 0;
       this.disconnectEventStream();
       this.connection = 'offline';
       this.emit();
@@ -438,6 +499,7 @@ class RoomsService {
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      this.clearReconnectTimers();
       this.disconnectEventStream();
       this.initialized = false;
     };
@@ -593,6 +655,10 @@ class RoomsService {
         facing: p.facing === -1 ? -1 : 1,
         action:
           p.action === 'run' ||
+          p.action === 'sprint' ||
+          p.action === 'slide' ||
+          p.action === 'crawl' ||
+          p.action === 'door' ||
           p.action === 'jump' ||
           p.action === 'dash' ||
           p.action === 'attack' ||
@@ -661,7 +727,9 @@ class RoomsService {
       this.eventSourceCode = code;
 
       es.onopen = () => {
-        if (this.connection === 'reconnecting' || this.connection === 'connecting') {
+        this.clearReconnectTimers();
+        this.reconnectAttempts = 0;
+        if (this.connection === 'reconnecting' || this.connection === 'connecting' || this.connection === 'offline') {
           this.connection = 'online';
           this.pushEvent('connected');
           this.emit();
@@ -791,10 +859,14 @@ class RoomsService {
       });
 
       es.onerror = () => {
-        if (this.room && this.room.code === code && this.connection === 'online') {
-          this.connection = 'reconnecting';
-          this.pushEvent('reconnecting');
-          this.emit();
+        if (this.room && this.room.code === code) {
+          this.disconnectEventStream();
+          if (this.connection === 'online') {
+            this.connection = 'reconnecting';
+            this.pushEvent('reconnecting');
+            this.emit();
+          }
+          this.scheduleReconnect(code);
         }
       };
     } catch {
@@ -1336,19 +1408,55 @@ class RoomsService {
         hostRoomId:
           typeof data.hostRoomId === 'string' ? data.hostRoomId : this.room.hostRoomId,
       };
+      this.clearReconnectTimers();
+      this.reconnectAttempts = 0;
       this.connection = 'online';
       this.setRoom(updated);
       return updated;
     } catch {
-      this.connection = 'reconnecting';
-      this.pushEvent('reconnecting');
-      this.emit();
+      if (this.reconnectAttempts >= this.MAX_RECONNECT_ATTEMPTS) {
+        this.clearReconnectTimers();
+        this.reconnectAttempts = 0;
+        this.disconnectEventStream();
+        this.connection = 'offline';
+        this.emit();
+      } else {
+        this.connection = 'reconnecting';
+        this.pushEvent('reconnecting');
+        this.emit();
+        if (this.room) this.scheduleReconnect(this.room.code);
+      }
       return this.room;
     }
   }
 
+  public async retryConnection(): Promise<ActiveRoom | null> {
+    if (!this.room || this.room.mode !== 'online') return this.room;
+    this.clearReconnectTimers();
+    this.reconnectAttempts = 0;
+    this.disconnectEventStream();
+    if (!getConfig().configured || !isBrowserOnline()) {
+      this.connection = 'offline';
+      this.emit();
+      return this.room;
+    }
+    this.connection = 'connecting';
+    this.emit();
+    const updated = await this.refreshRoom();
+    const nextConn = this.getSnapshot().connection;
+    if (this.room && this.room.mode === 'online' && nextConn === 'online') {
+      this.connectEventStream(this.room.code);
+    } else if (nextConn === 'connecting') {
+      this.connection = 'offline';
+      this.emit();
+    }
+    return updated;
+  }
+
   public async leaveRoom(): Promise<void> {
     const prev = this.room;
+    this.clearReconnectTimers();
+    this.reconnectAttempts = 0;
     this.closedNotice = false;
     this.setRoom(null);
     if (!prev || prev.mode !== 'online') return;

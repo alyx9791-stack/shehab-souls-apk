@@ -77,8 +77,8 @@ export function HudEditorModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 select-none">
-      <div className="flex flex-col h-[92vh] w-[96vw] max-w-5xl rounded-lg border border-[#d99b4c]/65 bg-[#120f0c] shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-2.5 sm:p-3 select-none">
+      <div className="flex flex-col h-[92dvh] max-h-[92dvh] w-[96vw] max-w-5xl rounded-lg border border-[var(--theme-border-strong)] bg-[#120f0c] shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between gap-2 border-b border-[#3a3229] bg-[#1a1512] px-4 py-2.5 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -119,7 +119,7 @@ export function HudEditorModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close"
+              aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}
               className="p-1 text-[#a89d8e] hover:text-white transition-colors"
             >
               <X className="h-4 w-4" />
@@ -292,7 +292,7 @@ export function HudEditorModal({
 
               <div className="flex flex-col gap-1">
                 <div className="flex justify-between text-[11px] text-[#d4c5b2]">
-                  <span>X</span>
+                  <span>{lang === 'ar' ? 'أفقي (X)' : 'X'}</span>
                   <span className="font-mono-num">{Math.round(currentBtn.xPct)}%</span>
                 </div>
                 <input
@@ -307,7 +307,7 @@ export function HudEditorModal({
 
               <div className="flex flex-col gap-1">
                 <div className="flex justify-between text-[11px] text-[#d4c5b2]">
-                  <span>Y</span>
+                  <span>{lang === 'ar' ? 'عمودي (Y)' : 'Y'}</span>
                   <span className="font-mono-num">{Math.round(currentBtn.yPct)}%</span>
                 </div>
                 <input

@@ -220,7 +220,8 @@ export const DEFAULT_SAVE: SaveData = {
   level: 1,
   xp: 0,
   skinTokens: 0,
-  unlockedSkins: ['ash_knight', 'anwar_abu_ras', 'adem_tichach', 'mohamed_el_muadal'],
+  unlockedSkins: ['ash_knight'],
+  purchasedPaidSkins: [],
   equippedSkin: 'ash_knight',
   unlockedSwordSkins: ['pilgrim_nail'],
   equippedSwordSkin: 'pilgrim_nail',
@@ -247,6 +248,8 @@ export const DEFAULT_SAVE: SaveData = {
   touchHud: cloneDefaultTouchHud(),
   hudOpacity: 0.92,
   hudCompact: false,
+  storyTrackerEnabled: true,
+  uiTheme: 'obsidian_gold',
 };
 
 export function createFreshSave(
@@ -255,7 +258,9 @@ export function createFreshSave(
   muted = false,
   _orientationMode: OrientationMode = 'landscape',
   graphicsQuality: GraphicsQualityId = 'medium',
-  touchHud?: TouchHudConfig
+  touchHud?: TouchHudConfig,
+  uiTheme = 'obsidian_gold',
+  storyTrackerEnabled = true
 ): SaveData {
   return {
     ...DEFAULT_SAVE,
@@ -284,7 +289,8 @@ export function createFreshSave(
     level: 1,
     xp: 0,
     skinTokens: 0,
-    unlockedSkins: ['ash_knight', 'anwar_abu_ras', 'adem_tichach', 'mohamed_el_muadal'],
+    unlockedSkins: ['ash_knight'],
+    purchasedPaidSkins: [],
     equippedSkin: 'ash_knight',
     unlockedSwordSkins: ['pilgrim_nail'],
     equippedSwordSkin: 'pilgrim_nail',
@@ -315,6 +321,8 @@ export function createFreshSave(
     touchHud: touchHud ? sanitizeTouchHud(touchHud) : cloneDefaultTouchHud(),
     hudOpacity: 0.92,
     hudCompact: false,
+    storyTrackerEnabled,
+    uiTheme,
   };
 }
 
@@ -341,7 +349,8 @@ export function loadSaveData(): SaveData {
         unlockedPerks: [],
         activePerks: [],
         resources: { ...DEFAULT_RESOURCES },
-        unlockedSkins: ['ash_knight', 'anwar_abu_ras', 'adem_tichach', 'mohamed_el_muadal'],
+        unlockedSkins: ['ash_knight'],
+        purchasedPaidSkins: [],
         unlockedSwordSkins: ['pilgrim_nail'],
         openedChests: [],
         questProgress: { ...DEFAULT_QUEST_PROGRESS },
@@ -369,7 +378,8 @@ export function loadSaveData(): SaveData {
       unlockedPerks: [],
       activePerks: [],
       resources: { ...DEFAULT_RESOURCES },
-      unlockedSkins: ['ash_knight', 'anwar_abu_ras', 'adem_tichach', 'mohamed_el_muadal'],
+      unlockedSkins: ['ash_knight'],
+      purchasedPaidSkins: [],
       unlockedSwordSkins: ['pilgrim_nail'],
       openedChests: [],
       questProgress: { ...DEFAULT_QUEST_PROGRESS },
@@ -589,23 +599,66 @@ export function sanitizeSaveData(parsedRaw: unknown): SaveData {
       level: clampInt(parsed.level ?? 1, 1, MAX_LEVEL),
       xp: Math.max(0, Math.floor(Number(parsed.xp) || 0)),
       skinTokens: Math.max(0, Math.floor(Number(parsed.skinTokens) || 0)),
-      unlockedSkins: Array.isArray(parsed.unlockedSkins)
+      ...(() => {
+        const PAID_SKIN_IDS = new Set<CharacterSkinId>([
+          'anwar_abu_ras',
+          'adem_tichach',
+          'mohamed_el_muadal',
+        ]);
+        const purchasedPaidSkins = Array.isArray(parsed.purchasedPaidSkins)
+          ? Array.from(
+              new Set<CharacterSkinId>(
+                parsed.purchasedPaidSkins.filter(
+                  (s): s is CharacterSkinId =>
+                    VALID_CHAR_SKINS.has(s as CharacterSkinId) &&
+                    PAID_SKIN_IDS.has(s as CharacterSkinId)
+                )
+              )
+            )
+          : [];
+        const purchasedSet = new Set<CharacterSkinId>(purchasedPaidSkins);
+        const unlockedSkins = Array.isArray(parsed.unlockedSkins)
+          ? Array.from(
+              new Set<CharacterSkinId>([
+                'ash_knight',
+                ...parsed.unlockedSkins.filter((s): s is CharacterSkinId => {
+                  const id = s as CharacterSkinId;
+                  if (!VALID_CHAR_SKINS.has(id)) return false;
+                  if (PAID_SKIN_IDS.has(id) && !purchasedSet.has(id)) return false;
+                  return true;
+                }),
+              ])
+            )
+          : (['ash_knight'] as CharacterSkinId[]);
+        const unlockedSet = new Set<CharacterSkinId>(unlockedSkins);
+        const equippedSkin: CharacterSkinId =
+          parsed.equippedSkin &&
+          VALID_CHAR_SKINS.has(parsed.equippedSkin) &&
+          unlockedSet.has(parsed.equippedSkin)
+            ? parsed.equippedSkin
+            : 'ash_knight';
+        return { purchasedPaidSkins, unlockedSkins, equippedSkin };
+      })(),
+      unlockedTitles: Array.isArray(parsed.unlockedTitles)
         ? Array.from(
-            new Set<CharacterSkinId>([
-              'ash_knight',
-              'anwar_abu_ras',
-              'adem_tichach',
-              'mohamed_el_muadal',
-              ...parsed.unlockedSkins.filter((s): s is CharacterSkinId =>
-                VALID_CHAR_SKINS.has(s as CharacterSkinId)
-              ),
+            new Set<string>([
+              'pilgrim_initiate',
+              ...parsed.unlockedTitles.filter((id): id is string => typeof id === 'string' && id.length > 0),
             ])
           )
-        : ['ash_knight', 'anwar_abu_ras', 'adem_tichach', 'mohamed_el_muadal'],
-      equippedSkin:
-        parsed.equippedSkin && VALID_CHAR_SKINS.has(parsed.equippedSkin)
-          ? parsed.equippedSkin
-          : 'ash_knight',
+        : ['pilgrim_initiate'],
+      equippedTitle:
+        typeof parsed.equippedTitle === 'string' && parsed.equippedTitle.length > 0
+          ? parsed.equippedTitle
+          : 'pilgrim_initiate',
+      trackedObjective:
+        parsed.trackedObjective &&
+        typeof parsed.trackedObjective.targetRoomId === 'string' &&
+        (parsed.trackedObjective.kind === 'key' ||
+          parsed.trackedObjective.kind === 'boss' ||
+          parsed.trackedObjective.kind === 'door')
+          ? parsed.trackedObjective
+          : null,
       unlockedSwordSkins: Array.isArray(parsed.unlockedSwordSkins)
         ? Array.from(
             new Set<SwordSkinId>([
@@ -711,6 +764,8 @@ export function sanitizeSaveData(parsedRaw: unknown): SaveData {
           ? Math.max(0.35, Math.min(1, parsed.hudOpacity))
           : 0.92,
       hudCompact: Boolean(parsed.hudCompact),
+      storyTrackerEnabled: parsed.storyTrackerEnabled !== false,
+      uiTheme: typeof parsed.uiTheme === 'string' && parsed.uiTheme.length > 0 ? parsed.uiTheme : 'obsidian_gold',
     };
 }
 

@@ -721,6 +721,10 @@ export const WORLD_ROOMS: RoomDef[] = [
         doorId: 'door_bee_b4_b5',
         directOpen: true,
       }),
+      doorExit('e_crb4_r', 'right', -580, 580, 'crypt_mire', -700, 0, {
+        doorId: 'door_crypt_b4_east',
+        directOpen: true,
+      }),
     ],
   }),
   bossRoom({
@@ -1193,7 +1197,7 @@ export const WORLD_ROOMS: RoomDef[] = [
     bossBonusResource: { kind: 'boneShards', amount: 3 },
     exits: [
       doorExit('e_fob3_l', 'left', -580, 580, 'foundry_bridge', 700),
-      doorExit('e_fob3_d', 'bottom', -580, 580, 'foundry_b5', 0, 0, { xOffset: 0 }),
+      doorExit('e_fob3_r', 'right', -580, 580, 'foundry_b5', -460),
     ],
   }),
   bossRoom({
@@ -1222,7 +1226,9 @@ export const WORLD_ROOMS: RoomDef[] = [
     bossBonusResource: { kind: 'cinderRelics', amount: 2 },
     exits: [
       doorExit('e_fob5_l', 'left', -580, 580, 'foundry_b4', 460),
-      doorExit('e_fob5_u', 'top', -580, 580, 'foundry_b3', 0, 0, { xOffset: 0, y: -365, h: 140 }),
+      doorExit('e_fob5_r', 'right', -580, 580, 'abyss_shrine', -500, 0, {
+        requiresKey: 'abyssal_seal',
+      }),
     ],
   }),
 
@@ -1443,6 +1449,10 @@ export const WORLD_ROOMS: RoomDef[] = [
     exits: [
       doorExit('e_abb4_u', 'top', -580, 580, 'abyss_vault', 0, 0, { xOffset: 0, y: -365, h: 140 }),
       doorExit('e_abb4_l', 'left', -580, 580, 'abyss_b5', 460),
+      doorExit('e_abb4_r', 'right', -580, 580, 'abyss_vault', -700, 0, {
+        doorId: 'door_abyss_b4_east',
+        directOpen: true,
+      }),
     ],
   }),
   bossRoom({
@@ -1585,6 +1595,10 @@ export const WORLD_ROOMS: RoomDef[] = [
     bossBonusResource: { kind: 'cinderRelics', amount: 2 },
     exits: [
       doorExit('e_cwb2_l', 'left', -580, 580, 'crown_b1', 460),
+      doorExit('e_cwb2_r', 'right', -580, 580, 'crown_bridge', -700, 0, {
+        doorId: 'door_dawn_to_nave',
+        directOpen: true,
+      }),
     ],
   }),
   {

@@ -1,10 +1,18 @@
 import React, { useState } from 'react';
-import { Award, BookOpen, Crown, DoorOpen, Globe, Volume2, VolumeX, X } from 'lucide-react';
+import { Award, BookOpen, Compass, Crown, DoorOpen, Globe, Palette, Volume2, VolumeX, X } from 'lucide-react';
 import { BOSSES } from '../game/bosses';
+import { getUiThemeById } from '../game/themes';
 import { WORLD_ROOMS } from '../game/world';
 import { ArenaThemeId, GraphicsQualityId, LanguageCode, SaveData } from '../game/types';
 import { getMenuStrings } from '../i18n/menuTranslations';
-import { getLanguageMeta, getUiStrings, getViewportStrings } from '../i18n';
+import {
+  getBossLocalized,
+  getLanguageMeta,
+  getLoreLocalized,
+  getTierName,
+  getUiStrings,
+  getViewportStrings,
+} from '../i18n';
 
 interface BiomeGateSpec {
   id: ArenaThemeId;
@@ -230,7 +238,7 @@ export function CodexModal({ isOpen, save, lang, onClose }: CodexModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 select-none">
-      <div className="flex flex-col h-[90vh] w-[94vw] max-w-4xl rounded-lg border border-[#d99b4c]/65 bg-[#120f0c] shadow-2xl overflow-hidden">
+      <div className="flex flex-col h-[90dvh] max-h-[92dvh] w-[94vw] max-w-4xl rounded-lg border border-[var(--theme-border-strong)] bg-[#120f0c] shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between gap-2 border-b border-[#3a3229] bg-[#1a1512] px-4 py-3 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -275,7 +283,7 @@ export function CodexModal({ isOpen, save, lang, onClose }: CodexModalProps) {
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close"
+              aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}
               className="p-1.5 text-[#a89d8e] hover:text-white transition-colors ms-1"
             >
               <X className="h-4 w-4" />
@@ -289,6 +297,7 @@ export function CodexModal({ isOpen, save, lang, onClose }: CodexModalProps) {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {BOSSES.map((boss) => {
                 const isSlain = defeatedBosses.includes(boss.id);
+                const loc = getBossLocalized(lang, boss.id);
                 return (
                   <div
                     key={boss.id}
@@ -298,28 +307,32 @@ export function CodexModal({ isOpen, save, lang, onClose }: CodexModalProps) {
                         : 'border-[#2e261f] bg-[#100d0a]/60 text-[#73695c]'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <Crown className={`h-4 w-4 shrink-0 ${isSlain ? 'text-[#f5c784]' : 'text-[#6e6356]'}`} />
                         <span className="font-bold text-sm tracking-wide truncate">
-                          {isSlain ? boss.name : '??? (Sealed Guardian)'}
+                          {isSlain ? loc.name : lang === 'ar' ? '؟؟؟ (حارس مختوم)' : '??? (Sealed Guardian)'}
                         </span>
                       </div>
                       <span className="text-[10px] font-mono-num px-2 py-0.5 rounded border border-[#3a3229] bg-[#090706] text-[#d99b4c] shrink-0">
-                        Tier {boss.tier}
+                        {lang === 'ar' ? `الطور ${boss.tier}` : `Tier ${boss.tier}`}
                       </span>
                     </div>
                     <p className="text-xs italic text-[#b8ae9f] line-clamp-2">
-                      {isSlain ? boss.title : m.codexLockedBoss}
+                      {isSlain ? loc.title : m.codexLockedBoss}
                     </p>
                     <div className="flex items-center justify-between text-[11px] border-t border-[#3a3229]/60 pt-1.5 mt-0.5">
-                      <span className="text-[#9e9282]">{boss.arenaTheme} arena</span>
+                      <span className="text-[#9e9282] truncate">
+                        {getTierName(lang, boss.tier)}
+                      </span>
                       {isSlain ? (
-                        <span className="text-[#34d399] font-semibold flex items-center gap-1">
+                        <span className="text-[#34d399] font-semibold flex items-center gap-1 shrink-0">
                           <Award className="h-3.5 w-3.5" /> {m.codexSlainBadge}
                         </span>
                       ) : (
-                        <span className="text-[#73695c]">Undefeated</span>
+                        <span className="text-[#73695c] shrink-0">
+                          {lang === 'ar' ? 'لم يُهزم بعد' : 'Undefeated'}
+                        </span>
                       )}
                     </div>
                   </div>
@@ -363,8 +376,9 @@ export function CodexModal({ isOpen, save, lang, onClose }: CodexModalProps) {
             </div>
           ) : (
             <div className="flex flex-col gap-3">
-              {WORLD_ROOMS.flatMap((room) => room.loreNotes).map((note) => {
+              {WORLD_ROOMS.flatMap((room) => room.loreNotes).map((note, idx) => {
                 const read = unlockedLore.includes(note.id);
+                const loc = getLoreLocalized(lang, note.id, note.title, note.text);
                 return (
                   <div
                     key={note.id}
@@ -374,14 +388,20 @@ export function CodexModal({ isOpen, save, lang, onClose }: CodexModalProps) {
                         : 'border-[#28211b] bg-[#0e0c0a] text-[#6e6356]'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-[#f5c784]">
-                        {read ? note.title : 'Unrecovered Stele'}
+                        {read ? loc.title : lang === 'ar' ? 'نقش غير مكتشف' : 'Unrecovered Stele'}
                       </span>
-                      <span className="text-[10px] font-mono-num text-[#9a8c7b]">Stele #{note.id}</span>
+                      <span className="text-[10px] font-mono-num text-[#9a8c7b]">
+                        {lang === 'ar' ? `لوح #${idx + 1}` : `Stele #${idx + 1}`}
+                      </span>
                     </div>
                     <p className="text-xs italic leading-relaxed text-[#c5b9a6]">
-                      {read ? note.text : 'Explore cathedrals to decipher this ancient stone inscription.'}
+                      {read
+                        ? loc.text
+                        : lang === 'ar'
+                          ? 'استكشف أرجاء الكاتدرائية لفك رموز هذا النقش الحجري القديم.'
+                          : 'Explore cathedrals to decipher this ancient stone inscription.'}
                     </p>
                   </div>
                 );
@@ -400,9 +420,13 @@ interface TitleSettingsModalProps {
   graphicsQuality: GraphicsQualityId;
   muted: boolean;
   isFullscreen: boolean;
+  storyTrackerEnabled?: boolean;
+  uiTheme?: string;
   onSetGraphicsQuality: (q: GraphicsQualityId) => void;
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
+  onToggleStoryTracker?: () => void;
+  onOpenThemes?: () => void;
   onOpenLanguage: () => void;
   onOpenHudEditor: () => void;
   onClose: () => void;
@@ -414,9 +438,13 @@ export function TitleSettingsModal({
   graphicsQuality,
   muted,
   isFullscreen,
+  storyTrackerEnabled = true,
+  uiTheme,
   onSetGraphicsQuality,
   onToggleMute,
   onToggleFullscreen,
+  onToggleStoryTracker,
+  onOpenThemes,
   onOpenLanguage,
   onOpenHudEditor,
   onClose,
@@ -425,11 +453,12 @@ export function TitleSettingsModal({
   const u = getUiStrings(lang);
   const v = getViewportStrings(lang);
   const langMeta = getLanguageMeta(lang);
+  const activeTheme = getUiThemeById(uiTheme);
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4 select-none">
-      <div className="flex flex-col w-[90vw] max-w-md rounded-lg border border-[#d99b4c]/65 bg-[#120f0c] shadow-2xl overflow-hidden max-h-[92vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-4 select-none">
+      <div className="flex flex-col w-[92vw] max-w-md rounded-lg border border-[var(--theme-border-strong)] bg-[#120f0c] shadow-2xl overflow-hidden max-h-[92dvh]">
         <div className="flex items-center justify-between border-b border-[#3a3229] bg-[#1a1512] px-5 py-3.5 shrink-0">
           <h2 className="text-base font-bold text-[#fef3c7]">{u.settings}</h2>
           <button type="button" onClick={onClose} className="p-1 text-[#a89d8e] hover:text-white transition-colors">
@@ -437,7 +466,7 @@ export function TitleSettingsModal({
           </button>
         </div>
 
-        <div className="p-5 flex flex-col gap-3.5 bg-[#0d0a08] overflow-y-auto">
+        <div className="p-4 sm:p-5 flex flex-col gap-3 bg-[#0d0a08] overflow-y-auto touch-auto">
           <div className="flex flex-col gap-2">
             <span className="text-xs font-semibold text-[#d4c5b2]">{u.graphicsQuality}</span>
             <div className="grid grid-cols-3 gap-2">
@@ -448,7 +477,7 @@ export function TitleSettingsModal({
                   onClick={() => onSetGraphicsQuality(q)}
                   className={`py-2 text-xs border capitalize transition-colors ${
                     graphicsQuality === q
-                      ? 'border-[#d99b4c] bg-[#2a1f14] text-[#f5d29c]'
+                      ? 'border-[var(--theme-border-strong)] bg-[#2a1f14] text-[#f5d29c]'
                       : 'border-[#332b24] bg-[#100d0a] text-[#9a8c7b]'
                   }`}
                 >
@@ -458,13 +487,66 @@ export function TitleSettingsModal({
             </div>
           </div>
 
+          {onToggleStoryTracker && (
+            <button
+              type="button"
+              onClick={onToggleStoryTracker}
+              className="w-full py-2.5 px-4 border border-[#3a3229] bg-[#1a1411] text-[#f5d29c] hover:border-[var(--theme-border-strong)] text-xs font-semibold flex items-center justify-between transition-colors"
+            >
+              <span className="flex items-center gap-2">
+                <Compass className="h-4 w-4 text-[var(--theme-accent-bright)]" />
+                {lang === 'ar' ? 'تتبع مسار القصة' : 'Story Path Tracker'}
+              </span>
+              <span
+                className={`px-2 py-0.5 text-[10px] font-bold border ${
+                  storyTrackerEnabled
+                    ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-300'
+                    : 'border-[#4a4035] bg-[#120e0a] text-[#9a8c7b]'
+                }`}
+              >
+                {storyTrackerEnabled
+                  ? lang === 'ar'
+                    ? 'مفعّل'
+                    : 'ON'
+                  : lang === 'ar'
+                    ? 'معطّل'
+                    : 'OFF'}
+              </span>
+            </button>
+          )}
+
+          {onOpenThemes && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenThemes();
+              }}
+              className="w-full py-2.5 px-4 border border-[#3a3229] bg-[#1a1411] text-[#f5d29c] hover:border-[var(--theme-border-strong)] text-xs font-semibold flex items-center justify-between transition-colors"
+            >
+              <span className="flex items-center gap-2">
+                <Palette className="h-4 w-4 text-[var(--theme-accent-bright)]" />
+                {lang === 'ar' ? `الثيم: ${activeTheme.nameAr}` : `Theme: ${activeTheme.nameEn}`}
+              </span>
+              <span className="flex items-center gap-1">
+                {activeTheme.swatch.map((hex, i) => (
+                  <span
+                    key={i}
+                    className="h-3 w-3 rounded-full border border-white/25"
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
               onClose();
               onOpenHudEditor();
             }}
-            className="w-full py-2.5 px-4 border border-[#3a3229] bg-[#1a1411] text-[#f5d29c] hover:border-[#d99b4c] text-xs font-semibold flex items-center justify-between transition-colors"
+            className="w-full py-2.5 px-4 border border-[#3a3229] bg-[#1a1411] text-[#f5d29c] hover:border-[var(--theme-border-strong)] text-xs font-semibold flex items-center justify-between transition-colors"
           >
             <span>{m.customizeHud}</span>
             <span className="text-[#a89d8e]">{m.editLayout}</span>
@@ -473,13 +555,13 @@ export function TitleSettingsModal({
           <button
             type="button"
             onClick={onOpenLanguage}
-            className="w-full py-2.5 px-4 border border-[#3a3229] bg-[#1a1411] text-[#f5d29c] hover:border-[#d99b4c] text-xs font-semibold flex items-center justify-between transition-colors"
+            className="w-full py-2.5 px-4 border border-[#3a3229] bg-[#1a1411] text-[#f5d29c] hover:border-[var(--theme-border-strong)] text-xs font-semibold flex items-center justify-between transition-colors"
           >
             <span className="flex items-center gap-2">
-              <Globe className="h-4 w-4 text-[#d99b4c]" />
+              <Globe className="h-4 w-4 text-[var(--theme-accent)]" />
               {langMeta.nativeName}
             </span>
-            <span className="text-[#a89d8e]">Change</span>
+            <span className="text-[#a89d8e]">{lang === 'ar' ? 'تغيير' : 'Change'}</span>
           </button>
 
           <div className="grid grid-cols-2 gap-2">
@@ -496,7 +578,7 @@ export function TitleSettingsModal({
             <button
               type="button"
               onClick={onToggleFullscreen}
-              className="py-2.5 px-3 border border-[#3a3229] bg-[#181310] text-[#f5d29c] text-xs font-semibold flex items-center justify-center gap-2 hover:border-[#d99b4c] transition-colors"
+              className="py-2.5 px-3 border border-[#3a3229] bg-[#181310] text-[#f5d29c] text-xs font-semibold flex items-center justify-center gap-2 hover:border-[var(--theme-border-strong)] transition-colors"
             >
               {isFullscreen ? v.exitFullscreen : v.fullscreen}
             </button>
@@ -518,8 +600,8 @@ export function CreditsModal({ isOpen, lang, onClose }: CreditsModalProps) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4 select-none">
-      <div className="flex flex-col w-[90vw] max-w-lg rounded-lg border border-[#d99b4c]/65 bg-[#120f0c] shadow-2xl overflow-hidden max-h-[92vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-4 select-none">
+      <div className="flex flex-col w-[90vw] max-w-lg rounded-lg border border-[var(--theme-border-strong)] bg-[#120f0c] shadow-2xl overflow-hidden max-h-[92dvh]">
         <div className="flex items-center justify-between border-b border-[#3a3229] bg-[#1a1512] px-5 py-3.5 shrink-0">
           <h2 className="text-base font-bold text-[#fef3c7]">{m.creditsTitle}</h2>
           <button type="button" onClick={onClose} className="p-1 text-[#a89d8e] hover:text-white transition-colors">
@@ -527,7 +609,7 @@ export function CreditsModal({ isOpen, lang, onClose }: CreditsModalProps) {
           </button>
         </div>
 
-        <div className="p-5 flex flex-col gap-3.5 text-center bg-[#0d0a08] overflow-y-auto">
+        <div className="p-5 flex flex-col gap-3.5 text-center bg-[#0d0a08] overflow-y-auto touch-auto">
           <h3 className="text-base font-bold text-[#f5c784]">{m.creditsSubtitle}</h3>
           <p className="text-sm font-semibold text-[#e0d6c8]">{m.creditsCreator}</p>
           <p className="text-xs text-[#b8af9f]">{m.creditsCast}</p>

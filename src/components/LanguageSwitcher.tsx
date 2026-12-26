@@ -27,7 +27,7 @@ export function LanguageSwitcherModal({
       aria-label={t.chooseLanguage}
     >
       <div
-        className="w-full max-w-lg max-h-[85vh] overflow-y-auto obsidian-panel animate-panel-enter p-5 sm:p-6 touch-auto"
+        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto obsidian-panel animate-panel-enter p-5 sm:p-6 touch-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-3 pb-3.5">

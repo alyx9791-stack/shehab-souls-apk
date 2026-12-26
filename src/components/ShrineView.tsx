@@ -64,11 +64,14 @@ import {
   getExpansionStrings,
   getKeyLabel,
   getLanguageMeta,
+  getLoreLocalized,
   getMenuStrings,
   getPerkText,
   getProgressionStrings,
   getRelicText,
   getResourceLabel,
+  getRoomNameLocalized,
+  getShrineNameLocalized,
   getTierName,
   getUiStrings,
   getViewportStrings,
@@ -106,6 +109,7 @@ interface ShrineViewProps {
   onUnlockSkin: (skinId: CharacterSkinId) => void;
   onEquipSkin: (skinId: CharacterSkinId) => void;
   onEquipSwordSkin: (swordId: SwordSkinId) => void;
+  onEquipTitle?: (titleId: string) => void;
   onClaimQuest: (questId: QuestId) => void;
   onFastTravel: (shrineId: ShrineId) => void;
   onOpenMap: () => void;
@@ -143,6 +147,7 @@ export function ShrineView({
   onUnlockSkin,
   onEquipSkin,
   onEquipSwordSkin,
+  onEquipTitle,
   onClaimQuest,
   onFastTravel,
   onOpenMap,
@@ -183,7 +188,17 @@ export function ShrineView({
   };
 
   const readLoreEntries = WORLD_ROOMS.flatMap((r) =>
-    r.loreNotes.filter((n) => save.readLore.includes(n.id)).map((n) => ({ ...n, roomName: r.name }))
+    r.loreNotes
+      .filter((n) => save.readLore.includes(n.id))
+      .map((n) => {
+        const loc = getLoreLocalized(lang, n.id, n.title, n.text);
+        return {
+          ...n,
+          title: loc.title,
+          text: loc.text,
+          roomName: getRoomNameLocalized(lang, r.id, r.name),
+        };
+      })
   );
 
   const resourceStrip: Array<{ key: ResourceKey; value: number; color: string }> = [
@@ -221,7 +236,7 @@ export function ShrineView({
             </button>
             <div className="min-w-0">
               <h1 className="font-display text-base sm:text-xl font-semibold tracking-[0.1em] text-[#f5efe4] truncate">
-                {shrine.name}
+                {getShrineNameLocalized(lang, shrine.id, shrine.name)}
               </h1>
               <p className="text-[11px] text-[#a59988] font-mono-num truncate">
                 {getTierName(lang, shrine.regionTier)} · {completionPct}% · {formatTime(save.playTimeSec)}
@@ -616,6 +631,7 @@ export function ShrineView({
             onUnlockSkin={onUnlockSkin}
             onEquipSkin={onEquipSkin}
             onEquipSwordSkin={onEquipSwordSkin}
+            onEquipTitle={onEquipTitle}
             onClaimQuest={onClaimQuest}
           />
         )}
@@ -630,6 +646,7 @@ export function ShrineView({
             onUnlockSkin={onUnlockSkin}
             onEquipSkin={onEquipSkin}
             onEquipSwordSkin={onEquipSwordSkin}
+            onEquipTitle={onEquipTitle}
             onClaimQuest={onClaimQuest}
           />
         )}
@@ -673,7 +690,7 @@ export function ShrineView({
                         ) : (
                           <Lock className="h-4 w-4 text-[#6d6459]" />
                         )}
-                        {s.name}
+                        {getShrineNameLocalized(lang, s.id, s.name)}
                       </span>
                       {here && <MapPin className="h-4 w-4 text-[#f5c784]" />}
                     </div>

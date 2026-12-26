@@ -19,9 +19,30 @@ type CapacitorWindow = Window & {
       ScreenOrientation?: {
         lock?: (options: { orientation: string }) => Promise<void>;
       };
+      StatusBar?: {
+        hide?: () => Promise<void>;
+        setOverlaysWebView?: (options: { overlay: boolean }) => Promise<void>;
+      };
     };
   };
 };
+
+export async function hideSystemBars(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    const statusBar = (window as CapacitorWindow).Capacitor?.Plugins?.StatusBar;
+    if (statusBar) {
+      if (typeof statusBar.setOverlaysWebView === 'function') {
+        await statusBar.setOverlaysWebView({ overlay: true });
+      }
+      if (typeof statusBar.hide === 'function') {
+        await statusBar.hide();
+      }
+    }
+  } catch {
+    // Ignore when running on desktop browsers or without StatusBar plugin
+  }
+}
 
 export function getActualOrientation(): 'landscape' | 'portrait' {
   if (typeof window === 'undefined') return 'landscape';
@@ -33,6 +54,7 @@ export function getActualOrientation(): 'landscape' | 'portrait' {
 
 export async function tryLockLandscape(): Promise<'locked' | 'unsupported'> {
   if (typeof window === 'undefined') return 'unsupported';
+  void hideSystemBars();
 
   try {
     const capPlugin = (window as CapacitorWindow).Capacitor?.Plugins?.ScreenOrientation;
@@ -96,6 +118,7 @@ export async function toggleFullscreen(
 
   const el = (targetEl ?? document.documentElement) as WebkitElement;
   try {
+    void hideSystemBars();
     if (typeof el.requestFullscreen === 'function') {
       await el.requestFullscreen();
       void tryLockLandscape();

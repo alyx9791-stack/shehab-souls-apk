@@ -81,7 +81,7 @@ export function OwnerPasscodeModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xs obsidian-panel animate-panel-enter p-5 flex flex-col gap-3.5"
+        className="w-full max-w-xs max-h-[92dvh] overflow-y-auto touch-auto obsidian-panel animate-panel-enter p-5 flex flex-col gap-3.5"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2">

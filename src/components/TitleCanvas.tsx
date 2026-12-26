@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { getUiThemeById } from '../game/themes';
 import { GraphicsQualityId } from '../game/types';
 
 interface Ember {
@@ -16,18 +17,20 @@ interface Ember {
 interface TitleCanvasProps {
   className?: string;
   graphicsQuality?: GraphicsQualityId;
+  uiTheme?: string;
 }
 
 /**
  * Live procedural dark-fantasy key art scene for the Cinderfall title screen:
  * towering gothic ruins, eclipsed ash moon, volumetric light shafts, hanging chains,
- * lone knight silhouette with wind-driven crimson cloak & glowing planted blade,
+ * lone knight silhouette with wind-driven cloak & glowing planted blade,
  * rim lighting, flickering braziers, drifting mist, and rising embers.
  */
-export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: TitleCanvasProps) {
+export function TitleCanvas({ className = '', graphicsQuality = 'medium', uiTheme }: TitleCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
+    const pal = getUiThemeById(uiTheme).canvas;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -122,21 +125,21 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
       const sunY = height * (isLandscape ? 0.29 : 0.24) - smoothPy * 6;
       const moonR = Math.min(width, height) * (isLandscape ? 0.165 : 0.19);
 
-      // 1. Deep nocturnal obsidian-ash sky gradient
+      // 1. Deep nocturnal themed sky gradient
       const sky = ctx.createLinearGradient(0, 0, 0, height);
-      sky.addColorStop(0, '#09080c');
-      sky.addColorStop(0.32, '#171112');
-      sky.addColorStop(0.58, '#2b1812');
-      sky.addColorStop(0.76, '#140e0c');
-      sky.addColorStop(1, '#060506');
+      sky.addColorStop(0, pal.skyStops[0]);
+      sky.addColorStop(0.32, pal.skyStops[1]);
+      sky.addColorStop(0.58, pal.skyStops[2]);
+      sky.addColorStop(0.76, pal.skyStops[3]);
+      sky.addColorStop(1, pal.skyStops[4]);
       ctx.fillStyle = sky;
       ctx.fillRect(0, 0, width, height);
 
-      // 2. Radiant ember-gold horizon bloom behind eclipsed moon
+      // 2. Radiant horizon bloom behind eclipsed moon
       const sunGlow = ctx.createRadialGradient(sunX, sunY, moonR * 0.45, sunX, sunY, moonR * 3.6);
-      sunGlow.addColorStop(0, 'rgba(255, 198, 118, 0.52)');
-      sunGlow.addColorStop(0.28, 'rgba(196, 86, 36, 0.26)');
-      sunGlow.addColorStop(0.6, 'rgba(92, 26, 18, 0.12)');
+      sunGlow.addColorStop(0, pal.sunGlow[0]);
+      sunGlow.addColorStop(0.28, pal.sunGlow[1]);
+      sunGlow.addColorStop(0.6, pal.sunGlow[2]);
       sunGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = sunGlow;
       ctx.fillRect(0, 0, width, height);
@@ -145,14 +148,14 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
       const coronaPulse = 1 + Math.sin(time * 1.4) * 0.03;
       ctx.save();
       ctx.translate(sunX, sunY);
-      ctx.strokeStyle = 'rgba(247, 196, 116, 0.58)';
+      ctx.strokeStyle = pal.coronaStroke;
       ctx.lineWidth = 3.2;
       ctx.beginPath();
       ctx.arc(0, 0, moonR * coronaPulse, 0, Math.PI * 2);
       ctx.stroke();
 
       // Delicate gothic rose tracery behind eclipse
-      ctx.strokeStyle = 'rgba(240, 178, 96, 0.14)';
+      ctx.strokeStyle = pal.traceryStroke;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(0, 0, moonR * 1.24, 0, Math.PI * 2);
@@ -167,9 +170,9 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
 
       // Dark core disc
       const discGrad = ctx.createRadialGradient(-moonR * 0.15, -moonR * 0.15, moonR * 0.1, 0, 0, moonR);
-      discGrad.addColorStop(0, '#0a0709');
-      discGrad.addColorStop(0.84, '#140c0c');
-      discGrad.addColorStop(1, '#3b1c14');
+      discGrad.addColorStop(0, pal.discStops[0]);
+      discGrad.addColorStop(0.84, pal.discStops[1]);
+      discGrad.addColorStop(1, pal.discStops[2]);
       ctx.fillStyle = discGrad;
       ctx.beginPath();
       ctx.arc(0, 0, moonR * 0.99, 0, Math.PI * 2);
@@ -186,8 +189,8 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
           const beamW = 70 + i * 26;
           const bx = sunX + offset - smoothPx * 18;
           const grad = ctx.createLinearGradient(bx, 0, bx - 120, height * 0.85);
-          grad.addColorStop(0, 'rgba(255, 184, 96, 0.055)');
-          grad.addColorStop(0.55, 'rgba(224, 118, 48, 0.03)');
+          grad.addColorStop(0, pal.rayColors[0]);
+          grad.addColorStop(0.55, pal.rayColors[1]);
           grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
           ctx.fillStyle = grad;
           ctx.beginPath();
@@ -204,7 +207,7 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
       // 5. Distant cathedral skyline & broken needle spires (0.2x parallax)
       const p1x = -smoothPx * 20;
       const p1y = -smoothPy * 8;
-      ctx.fillStyle = '#130e10';
+      ctx.fillStyle = pal.spireFill;
       const spires = [
         { rx: 0.08, w: 0.045, h: 0.46 },
         { rx: 0.16, w: 0.06, h: 0.56 },
@@ -227,8 +230,8 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
         ctx.closePath();
         ctx.fill();
 
-        // Subtle warm rim stroke on inner sun-facing edge
-        ctx.strokeStyle = 'rgba(229, 148, 72, 0.16)';
+        // Subtle rim stroke on inner sun-facing edge
+        ctx.strokeStyle = pal.spireRim;
         ctx.lineWidth = 1.4;
         ctx.beginPath();
         const innerSide = s.rx < 0.5 ? 1 : -1;
@@ -237,16 +240,16 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
         ctx.stroke();
 
         // Slit lancet glowing window
-        ctx.fillStyle = 'rgba(245, 162, 74, 0.16)';
+        ctx.fillStyle = pal.windowGlow;
         ctx.fillRect(sx - 2, baseY - sh * 0.52, 4, sh * 0.12);
-        ctx.fillStyle = '#130e10';
+        ctx.fillStyle = pal.spireFill;
       }
 
       // 6. Atmospheric low haze between distant spires and mid ruins
       const midHaze = ctx.createLinearGradient(0, horizonY - 120, 0, horizonY + 140);
-      midHaze.addColorStop(0, 'rgba(38, 19, 14, 0)');
-      midHaze.addColorStop(0.55, 'rgba(66, 29, 19, 0.34)');
-      midHaze.addColorStop(1, 'rgba(14, 10, 10, 0.85)');
+      midHaze.addColorStop(0, pal.hazeStops[0]);
+      midHaze.addColorStop(0.55, pal.hazeStops[1]);
+      midHaze.addColorStop(1, pal.hazeStops[2]);
       ctx.fillStyle = midHaze;
       ctx.fillRect(0, horizonY - 120, width, 260);
 
@@ -256,11 +259,11 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
       const colonnadeBase = horizonY + 58 + p2y;
       const archSpan = Math.max(115, width * 0.14);
       const archH = Math.max(145, height * 0.28);
-      drawGothicArch(width * 0.16 + p2x, colonnadeBase, archSpan, archH, 24, '#0c090a');
-      drawGothicArch(width * 0.84 + p2x, colonnadeBase, archSpan, archH, 24, '#0c090a');
+      drawGothicArch(width * 0.16 + p2x, colonnadeBase, archSpan, archH, 24, pal.archFill);
+      drawGothicArch(width * 0.84 + p2x, colonnadeBase, archSpan, archH, 24, pal.archFill);
 
       // Broken viaduct bridge across horizon
-      ctx.fillStyle = '#0e0a0b';
+      ctx.fillStyle = pal.archFill;
       ctx.fillRect(0, colonnadeBase - 14, width * 0.34 + p2x, 22);
       ctx.fillRect(width * 0.66 + p2x, colonnadeBase - 14, width * 0.4, 22);
 
@@ -281,14 +284,14 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
           const ly = len + 6;
           const lx = cx + sway;
           const lg = ctx.createRadialGradient(lx, ly, 1, lx, ly, 36);
-          lg.addColorStop(0, 'rgba(255, 194, 102, 0.75)');
-          lg.addColorStop(0.35, 'rgba(219, 106, 38, 0.25)');
+          lg.addColorStop(0, pal.cliffRim);
+          lg.addColorStop(0.35, pal.brazierGlow[1]);
           lg.addColorStop(1, 'rgba(0,0,0,0)');
           ctx.fillStyle = lg;
           ctx.beginPath();
           ctx.arc(lx, ly, 36, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = '#ffe2a8';
+          ctx.fillStyle = pal.flameInner;
           ctx.fillRect(lx - 2.5, ly - 3, 5, 6);
         }
       });
@@ -300,9 +303,9 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
       const cliffCenter = width * 0.5 + p3x * 0.4;
 
       const cliffGrad = ctx.createLinearGradient(0, cliffTopY, 0, height);
-      cliffGrad.addColorStop(0, '#171312');
-      cliffGrad.addColorStop(0.16, '#0d0b0a');
-      cliffGrad.addColorStop(1, '#040405');
+      cliffGrad.addColorStop(0, pal.cliffStops[0]);
+      cliffGrad.addColorStop(0.16, pal.cliffStops[1]);
+      cliffGrad.addColorStop(1, pal.cliffStops[2]);
       ctx.fillStyle = cliffGrad;
       ctx.beginPath();
       ctx.moveTo(0, cliffTopY + 34);
@@ -316,11 +319,11 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
       ctx.closePath();
       ctx.fill();
 
-      // Dramatic warm rim highlight along top stone terrace edge
+      // Dramatic rim highlight along top stone terrace edge
       const edgeGrad = ctx.createLinearGradient(cliffCenter - 220, 0, cliffCenter + 220, 0);
-      edgeGrad.addColorStop(0, 'rgba(235, 165, 88, 0)');
-      edgeGrad.addColorStop(0.5, 'rgba(247, 190, 108, 0.55)');
-      edgeGrad.addColorStop(1, 'rgba(235, 165, 88, 0)');
+      edgeGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      edgeGrad.addColorStop(0.5, pal.cliffRim);
+      edgeGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.strokeStyle = edgeGrad;
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -337,8 +340,8 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
         const bx = cliffCenter + bo;
         const by = cliffTopY + 3;
         const glow = ctx.createRadialGradient(bx, by - 36, 3, bx, by - 36, 130);
-        glow.addColorStop(0, `rgba(255, 152, 62, ${0.34 + flicker})`);
-        glow.addColorStop(0.45, `rgba(186, 68, 28, ${0.12 + flicker * 0.4})`);
+        glow.addColorStop(0, pal.brazierGlow[0]);
+        glow.addColorStop(0.45, pal.brazierGlow[1]);
         glow.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = glow;
         ctx.beginPath();
@@ -355,16 +358,16 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
         ctx.closePath();
         ctx.fill();
 
-        const fl = 14 + Math.sin(time * 13 + bo) * 4;
+        const fl = 14 + Math.sin(time * 13 + bo) * 4 + flicker * 18;
         const fsw = Math.cos(time * 10 + bo) * 3;
-        ctx.fillStyle = '#ff7d30';
+        ctx.fillStyle = pal.flameOuter;
         ctx.beginPath();
         ctx.moveTo(bx - 9, by - 34);
         ctx.quadraticCurveTo(bx - 4, by - 34 - fl * 1.4, bx + fsw, by - 34 - fl * 2.1);
         ctx.quadraticCurveTo(bx + 5, by - 34 - fl * 1.3, bx + 9, by - 34);
         ctx.closePath();
         ctx.fill();
-        ctx.fillStyle = '#ffe5a3';
+        ctx.fillStyle = pal.flameInner;
         ctx.beginPath();
         ctx.moveTo(bx - 4, by - 34);
         ctx.quadraticCurveTo(bx + fsw * 0.4, by - 34 - fl * 1.2, bx + 4, by - 34);
@@ -396,14 +399,14 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
       ctx.arc(0, -56, 92, 0, Math.PI * 2);
       ctx.fill();
 
-      // Billowing layered physics-like crimson cloak sweeping right in wind
+      // Billowing layered cloak sweeping right in wind
       const w1 = Math.sin(time * 2.6) * 8;
       const w2 = Math.cos(time * 3.4 + 0.9) * 11;
       const w3 = Math.sin(time * 4.1 + 1.8) * 14;
       const cloakGrad = ctx.createLinearGradient(-10, -76, 118, -8);
-      cloakGrad.addColorStop(0, '#591616');
-      cloakGrad.addColorStop(0.65, '#8f241f');
-      cloakGrad.addColorStop(1, '#360d0b');
+      cloakGrad.addColorStop(0, pal.cloakStops[0]);
+      cloakGrad.addColorStop(0.65, pal.cloakStops[1]);
+      cloakGrad.addColorStop(1, pal.cloakStops[2]);
       ctx.fillStyle = cloakGrad;
       ctx.beginPath();
       ctx.moveTo(-4, -76);
@@ -415,7 +418,7 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
       ctx.lineTo(-10, -14);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 186, 102, 0.38)';
+      ctx.strokeStyle = pal.cloakRim;
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.moveTo(-4, -76);
@@ -423,14 +426,14 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
       ctx.stroke();
 
       // Armored boots & greaves
-      ctx.fillStyle = '#0e0b0c';
+      ctx.fillStyle = pal.armorFill;
       ctx.beginPath();
       ctx.roundRect(-14, -30, 10, 30, 2);
       ctx.roundRect(4, -30, 10, 30, 2);
       ctx.fill();
 
       // Broad knight torso & pauldrons
-      ctx.fillStyle = '#120e0f';
+      ctx.fillStyle = pal.armorFill;
       ctx.beginPath();
       ctx.moveTo(-18, -74);
       ctx.lineTo(18, -74);
@@ -438,12 +441,12 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
       ctx.lineTo(-14, -26);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = 'rgba(247, 198, 124, 0.42)';
+      ctx.strokeStyle = pal.armorRim;
       ctx.lineWidth = 1.3;
       ctx.stroke();
 
       // Iconic Cinderfall horned / peaked gothic helm
-      ctx.fillStyle = '#100c0d';
+      ctx.fillStyle = pal.armorFill;
       ctx.beginPath();
       ctx.moveTo(-12, -74);
       ctx.lineTo(-13, -94);
@@ -456,29 +459,29 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
       ctx.lineTo(12, -74);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 208, 138, 0.55)';
+      ctx.strokeStyle = pal.armorRim;
       ctx.lineWidth = 1.2;
       ctx.stroke();
 
       // Glowing visor slit
-      ctx.fillStyle = '#fff0b8';
+      ctx.fillStyle = pal.visorFill;
       if (isHigh) {
-        ctx.shadowColor = '#f5a642';
+        ctx.shadowColor = pal.visorShadow;
         ctx.shadowBlur = 10;
       }
       ctx.fillRect(-5, -89, 10, 2.2);
       if (isHigh) ctx.shadowBlur = 0;
 
-      // Planted colossal glowing ember greatsword in front
+      // Planted colossal glowing greatsword in front
       const sx = -26;
       ctx.save();
       ctx.translate(sx, 0);
       ctx.rotate(0.06);
       const bladeGrad = ctx.createLinearGradient(0, -100, 0, 0);
-      bladeGrad.addColorStop(0, '#594b3e');
-      bladeGrad.addColorStop(0.5, '#c9b497');
-      bladeGrad.addColorStop(0.85, '#ff8f3a');
-      bladeGrad.addColorStop(1, '#fff0c4');
+      bladeGrad.addColorStop(0, pal.bladeStops[0]);
+      bladeGrad.addColorStop(0.5, pal.bladeStops[1]);
+      bladeGrad.addColorStop(0.85, pal.bladeStops[2]);
+      bladeGrad.addColorStop(1, pal.bladeStops[3]);
       ctx.fillStyle = bladeGrad;
       ctx.beginPath();
       ctx.moveTo(-4, -82);
@@ -491,13 +494,13 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
       ctx.fillStyle = '#2e231c';
       ctx.fillRect(-15, -86, 30, 5);
       ctx.fillRect(-2.5, -106, 5, 20);
-      ctx.fillStyle = '#f5c784';
+      ctx.fillStyle = pal.flameInner;
       ctx.beginPath();
       ctx.arc(0, -108, 4.2, 0, Math.PI * 2);
       ctx.fill();
       // Warm blade glow at hilt/tip
       const bGlow = ctx.createRadialGradient(0, -2, 2, 0, -2, 28);
-      bGlow.addColorStop(0, 'rgba(255, 168, 68, 0.45)');
+      bGlow.addColorStop(0, pal.bladeGlow);
       bGlow.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = bGlow;
       ctx.beginPath();
@@ -521,7 +524,7 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
         }
         const fade = Math.sin((em.life / em.maxLife) * Math.PI);
         ctx.globalAlpha = em.alpha * fade;
-        ctx.fillStyle = em.warm ? '#ffb65c' : '#cfc5b8';
+        ctx.fillStyle = em.warm ? pal.emberWarm : pal.emberCool;
         ctx.beginPath();
         ctx.arc(em.x, em.y, em.size, 0, Math.PI * 2);
         ctx.fill();
@@ -550,7 +553,7 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium' }: Titl
       window.removeEventListener('resize', resize);
       window.removeEventListener('pointermove', onPointerMove);
     };
-  }, [graphicsQuality]);
+  }, [graphicsQuality, uiTheme]);
 
   return (
     <canvas

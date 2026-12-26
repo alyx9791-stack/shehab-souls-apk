@@ -15,6 +15,7 @@ import {
   getExpansionStrings,
   getKeyLabel,
   getNpcText,
+  getRoomNameLocalized,
   getTierName,
   getUiStrings,
   getWorldStrings,
@@ -215,8 +216,9 @@ export function WorldMapModal({
 
                 const bossName = room.bossId ? getBossLocalized(lang, room.bossId).name : '';
                 const npcNames = roomNpcs.map((n) => getNpcText(lang, n.id).name).join(', ');
+                const localizedRoom = getRoomNameLocalized(lang, room.id, room.name);
                 const titleText = discovered
-                  ? `${room.name}${hasBoss ? ` — ${bossName}` : ''}${roomNpcs.length > 0 ? ` (${npcNames})` : ''}`
+                  ? `${localizedRoom}${hasBoss ? ` — ${bossName}` : ''}${roomNpcs.length > 0 ? ` (${npcNames})` : ''}`
                   : w.undiscovered;
 
                 return (

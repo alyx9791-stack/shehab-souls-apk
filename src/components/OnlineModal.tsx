@@ -8,6 +8,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Users,
   Wifi,
   WifiOff,
@@ -36,6 +37,8 @@ interface RoomCopy {
   title: string;
   close: string;
   createRoom: string;
+  createHint: string;
+  joinTitle: string;
   joinRoom: string;
   codePlaceholder: string;
   roomCode: string;
@@ -55,9 +58,19 @@ interface RoomCopy {
   guestRole: string;
   enterGame: string;
   leaveRoom: string;
+  closeRoom: string;
+  confirmLeaveTitle: string;
+  confirmCloseTitle: string;
+  confirmAction: string;
+  cancelAction: string;
+  retryConnect: string;
   refresh: string;
+  actionsHeading: string;
+  rosterHeading: string;
   localWarningNetwork: string;
   roomClosedNotice: string;
+  reconnectedNotice: string;
+  offlineStoppedNotice: string;
   errInvalidCode: string;
   errOffline: string;
   errNotFound: string;
@@ -67,19 +80,21 @@ interface RoomCopy {
 }
 
 const EN_COPY: RoomCopy = {
-  title: 'Online',
+  title: 'Online Co-op',
   close: 'Close',
   createRoom: 'Create Room',
+  createHint: 'Open a shared co-op room with synced boss fights and instant invite codes.',
+  joinTitle: 'Join with Room Code',
   joinRoom: 'Join Room',
   codePlaceholder: 'Enter 6-character code',
   roomCode: 'Room Code',
-  copyInvite: 'Copy Invite / Room Code',
+  copyInvite: 'Copy Code',
   copied: 'Copied!',
   waitingHost: 'Waiting for a player to join…',
   connected: 'Connected',
   connecting: 'Connecting…',
   reconnecting: 'Reconnecting…',
-  peerJoined: 'Peer joined!',
+  peerJoined: 'Peer joined the room!',
   peerLeft: 'Peer left the room.',
   localModeBadge: 'Offline Room',
   onlineModeBadge: 'Live Co-op',
@@ -89,9 +104,19 @@ const EN_COPY: RoomCopy = {
   guestRole: 'Guest',
   enterGame: 'Enter Game',
   leaveRoom: 'Leave Room',
+  closeRoom: 'Close Room',
+  confirmLeaveTitle: 'Leave this room?',
+  confirmCloseTitle: 'Close this room for all players?',
+  confirmAction: 'Confirm',
+  cancelAction: 'Cancel',
+  retryConnect: 'Retry',
   refresh: 'Refresh',
+  actionsHeading: 'Room Actions',
+  rosterHeading: 'Players',
   localWarningNetwork: 'Server unreachable — code created locally.',
   roomClosedNotice: 'The room was closed by the host.',
+  reconnectedNotice: 'Connection restored.',
+  offlineStoppedNotice: 'Connection lost. Tap Retry to reconnect.',
   errInvalidCode: 'Enter a valid 6-character room code.',
   errOffline: 'No internet connection.',
   errNotFound: 'Room not found.',
@@ -101,37 +126,49 @@ const EN_COPY: RoomCopy = {
 };
 
 const AR_COPY: RoomCopy = {
-  title: 'الأونلاين',
+  title: 'اللعب الجماعي',
   close: 'إغلاق',
-  createRoom: 'فتح غرفة',
-  joinRoom: 'انضمام إلى غرفة',
-  codePlaceholder: 'أدخل رمز الغرفة (6 أحرف)',
+  createRoom: 'إنشاء غرفة',
+  createHint: 'افتح غرفة تعاونية بمزامنة الزعماء ورمز دعوة فوري لصديقك.',
+  joinTitle: 'الانضمام برمز الغرفة',
+  joinRoom: 'انضمام لغرفة',
+  codePlaceholder: 'أدخل الرمز (6 أحرف/أرقام)',
   roomCode: 'رمز الغرفة',
-  copyInvite: 'نسخ رمز الدعوة / الغرفة',
-  copied: 'تم النسخ!',
+  copyInvite: 'نسخ الرمز',
+  copied: 'تم النسخ',
   waitingHost: 'بانتظار انضمام لاعب آخر…',
   connected: 'متصل',
   connecting: 'جارٍ الاتصال…',
   reconnecting: 'جارٍ إعادة الاتصال…',
-  peerJoined: 'انضم صديقك إلى الغرفة!',
-  peerLeft: 'غادر اللاعب الغرفة.',
+  peerJoined: 'انضم صديقك إلى الغرفة',
+  peerLeft: 'غادر اللاعب الغرفة',
   localModeBadge: 'غرفة محلية',
-  onlineModeBadge: 'تعاوني مباشر',
+  onlineModeBadge: 'تعاون مباشر',
   inRoom: 'في الغرفة',
   youLabel: 'أنت',
-  hostRole: 'مضيف',
-  guestRole: 'ضيف',
+  hostRole: 'المضيف',
+  guestRole: 'الضيف',
   enterGame: 'الدخول إلى اللعب',
   leaveRoom: 'مغادرة الغرفة',
+  closeRoom: 'إغلاق الغرفة',
+  confirmLeaveTitle: 'هل تريد مغادرة الغرفة؟',
+  confirmCloseTitle: 'هل تريد إغلاق الغرفة وإخراج الضيف؟',
+  confirmAction: 'تأكيد',
+  cancelAction: 'إلغاء',
+  retryConnect: 'إعادة المحاولة',
   refresh: 'تحديث',
-  localWarningNetwork: 'تعذّر الوصول للخادم — تم إنشاء الرمز محلياً.',
-  roomClosedNotice: 'تم إغلاق الغرفة من قِبل المضيف.',
+  actionsHeading: 'إجراءات الغرفة',
+  rosterHeading: 'اللاعبون',
+  localWarningNetwork: 'تعذّر الوصول للخادم — أُنشئت الغرفة محلياً.',
+  roomClosedNotice: 'أُغلقت الغرفة من قِبل المضيف.',
+  reconnectedNotice: 'عاد الاتصال بالغرفة.',
+  offlineStoppedNotice: 'انقطع الاتصال. اضغط «إعادة المحاولة» للاتصال مجدداً.',
   errInvalidCode: 'أدخل رمز غرفة صحيحاً مكوّناً من 6 أحرف أو أرقام.',
   errOffline: 'لا يوجد اتصال بالإنترنت.',
-  errNotFound: 'لم يتم العثور على الغرفة.',
+  errNotFound: 'لم يتم العثور على الغرفة بهذا الرمز.',
   errRoomFull: 'الغرفة ممتلئة بالفعل.',
-  errTimeout: 'انتهت مهلة الاتصال. حاول مرة أخرى.',
-  errServer: 'تعذّر الاتصال بخادم الغرف.',
+  errTimeout: 'انتهت مهلة الاتصال، حاول مرة أخرى.',
+  errServer: 'تعذّر الاتصال بخادم الغرف حالياً.',
 };
 
 function getErrorText(res: RoomActionResult, c: RoomCopy): string {
@@ -165,7 +202,8 @@ export function OnlineModal({
 
   const [snap, setSnap] = useState<RoomSnapshot>(() => roomsService.getSnapshot());
   const [joinCode, setJoinCode] = useState<string>('');
-  const [busyAction, setBusyAction] = useState<'create' | 'join' | 'refresh' | null>(null);
+  const [busyAction, setBusyAction] = useState<'create' | 'join' | 'refresh' | 'retry' | null>(null);
+  const [confirmExit, setConfirmExit] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null);
 
@@ -177,25 +215,27 @@ export function OnlineModal({
     if (open) {
       setNotice(null);
       setCopied(false);
+      setConfirmExit(false);
       roomsService.clearClosedNotice();
     }
   }, [open]);
 
   // Safety-net polling alongside SSE so roster & connection stay accurate
   useEffect(() => {
-    if (!open || !snap.room || snap.room.mode !== 'online') {
+    if (!open || !snap.room || snap.room.mode !== 'online' || snap.connection === 'offline') {
       return;
     }
     const timer = window.setInterval(() => {
       void roomsService.refreshRoom();
-    }, 5500);
+    }, 6000);
     return () => window.clearInterval(timer);
-  }, [open, snap.room?.code, snap.room?.mode]);
+  }, [open, snap.room?.code, snap.room?.mode, snap.connection]);
 
   useEffect(() => {
     if (!open) return;
     if (snap.closedNotice && !snap.room) {
       setNotice({ kind: 'warn', text: c.roomClosedNotice });
+      setConfirmExit(false);
       roomsService.clearClosedNotice();
       return;
     }
@@ -205,8 +245,17 @@ export function OnlineModal({
       setNotice({ kind: 'warn', text: c.peerLeft });
     } else if (snap.lastEvent?.kind === 'reconnecting') {
       setNotice({ kind: 'warn', text: c.reconnecting });
+    } else if (snap.lastEvent?.kind === 'connected') {
+      setNotice({ kind: 'ok', text: c.reconnectedNotice });
     }
   }, [open, snap.closedNotice, snap.lastEvent?.seq, snap.lastEvent?.kind, snap.room, c]);
+
+  useEffect(() => {
+    if (!open || !snap.room || snap.room.mode !== 'online') return;
+    if (snap.connection === 'offline') {
+      setNotice({ kind: 'err', text: c.offlineStoppedNotice });
+    }
+  }, [open, snap.connection, snap.room, c]);
 
   if (!open) return null;
 
@@ -216,9 +265,11 @@ export function OnlineModal({
       ? c.connecting
       : snap.connection === 'reconnecting'
         ? c.reconnecting
-        : activeRoom?.mode === 'local'
-          ? c.localModeBadge
-          : c.onlineModeBadge;
+        : snap.connection === 'offline'
+          ? c.errOffline
+          : activeRoom?.mode === 'local'
+            ? c.localModeBadge
+            : c.onlineModeBadge;
 
   const handleCreateRoom = async () => {
     setBusyAction('create');
@@ -267,19 +318,38 @@ export function OnlineModal({
     setBusyAction(null);
   };
 
-  const handleLeave = async () => {
+  const handleRetry = async () => {
+    setBusyAction('retry');
+    setNotice(null);
+    await roomsService.retryConnection();
+    setBusyAction(null);
+  };
+
+  const handleConfirmLeave = async () => {
+    setConfirmExit(false);
     setNotice(null);
     await roomsService.leaveRoom();
   };
 
+  const statusDotClass =
+    snap.connection === 'reconnecting' || snap.connection === 'connecting'
+      ? 'bg-amber-400 animate-pulse'
+      : activeRoom && (activeRoom.peerCount >= 2 || activeRoom.status === 'connected')
+        ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
+        : snap.connection === 'offline'
+          ? 'bg-rose-400'
+          : activeRoom?.mode === 'online'
+            ? 'bg-amber-400 animate-pulse'
+            : 'bg-[#d99b4c]';
+
   return (
     <div
       dir={isRtl ? 'rtl' : 'ltr'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/84 backdrop-blur-sm p-2 sm:p-4"
     >
-      <div className="relative w-full max-w-md obsidian-panel animate-panel-enter flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-5 py-4 bg-[#120f0c]/95 border-b border-[#c69a52]/25">
+      <div className="relative w-full max-w-3xl max-h-[92dvh] obsidian-panel animate-panel-enter flex flex-col overflow-hidden">
+        {/* Pinned Header */}
+        <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-2.5 sm:px-5 sm:py-3 bg-[#120f0c]/95 border-b border-[#c69a52]/25">
           <div className="flex items-center gap-2.5 min-w-0">
             {snap.connection === 'online' ? (
               <Wifi className="h-4 w-4 text-emerald-400 shrink-0" />
@@ -288,9 +358,15 @@ export function OnlineModal({
             ) : (
               <WifiOff className="h-4 w-4 text-[#d99b4c] shrink-0" />
             )}
-            <h2 className="font-display text-xl font-semibold tracking-[0.14em] text-[#f3ece0] truncate">
+            <h2 className="font-display text-base sm:text-lg font-semibold tracking-[0.08em] text-[#f3ece0] truncate">
               {c.title}
             </h2>
+            {activeRoom && (
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 border border-[#c69a52]/30 bg-[#1a140f] text-[10px] sm:text-[11px] text-[#e8cf9f] shrink-0">
+                <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
+                <span className="truncate">{connText}</span>
+              </span>
+            )}
           </div>
           <button
             type="button"
@@ -302,61 +378,62 @@ export function OnlineModal({
           </button>
         </div>
 
-        <div className="p-5 flex flex-col gap-4">
+        {/* Scrollable 2-Column Landscape Body */}
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4 touch-auto">
           {activeRoom ? (
-            <div className="flex flex-col gap-3.5">
-              <div className="border border-[#c69a52]/35 bg-[#120e0a]/90 p-5 flex flex-col items-center text-center gap-3">
-                <div className="flex items-center justify-center flex-wrap gap-2 text-xs text-[#cbbda7]">
-                  <span className="inline-flex items-center gap-1.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 items-stretch">
+              {/* LEFT COLUMN: Room Code, Copy, Live Status, Roster */}
+              <div className="border border-[#c69a52]/30 bg-[#120e0a]/90 p-3 sm:p-4 flex flex-col justify-between gap-2.5">
+                <div className="flex flex-col items-center text-center gap-2">
+                  <div className="w-full flex items-center justify-between gap-2 text-[11px] text-[#cbbda7]">
+                    <span className="uppercase tracking-[0.12em] text-[#a89f91]">
+                      {c.roomCode}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 border border-[#c69a52]/30 bg-[#1a140f] font-mono-num text-[11px] text-[#f5d29c]">
+                      <Users className="h-3 w-3 text-[#d99b4c]" />
+                      <span dir="ltr">
+                        {activeRoom.peerCount}/{activeRoom.maxPeers}
+                      </span>
+                      <span>{c.inRoom}</span>
+                    </span>
+                  </div>
+
+                  <div className="w-full flex items-center justify-center gap-2.5 py-1.5 px-2.5 bg-[#0b0907]/85 border border-[#4a3b2a]">
                     <span
-                      className={`h-2 w-2 rounded-full ${
-                        snap.connection === 'reconnecting'
-                          ? 'bg-amber-400 animate-pulse'
-                          : activeRoom.peerCount >= 2 || activeRoom.status === 'connected'
-                            ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
-                            : activeRoom.mode === 'online'
-                              ? 'bg-amber-400 animate-pulse'
-                              : 'bg-[#d99b4c]'
-                      }`}
-                    />
-                    <span>{connText}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 border border-[#c69a52]/30 bg-[#1a140f] font-mono-num text-[11px] text-[#f5d29c]">
-                    <Users className="h-3 w-3 text-[#d99b4c]" />
-                    <span>
-                      {activeRoom.peerCount}/{activeRoom.maxPeers} {c.inRoom}
+                      dir="ltr"
+                      className="font-mono-num text-2xl sm:text-3xl font-semibold tracking-[0.22em] text-[#f5d29c] select-all ps-[0.22em]"
+                    >
+                      {activeRoom.code}
                     </span>
-                  </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyCode()}
+                      aria-label={c.copyInvite}
+                      className="min-h-[34px] px-2.5 obsidian-btn-secondary text-[11px] font-medium inline-flex items-center justify-center gap-1.5 shrink-0"
+                    >
+                      {copied ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5 text-[#d99b4c]" />
+                      )}
+                      <span>{copied ? c.copied : c.copyInvite}</span>
+                    </button>
+                  </div>
                 </div>
 
-                <span className="text-[11px] uppercase tracking-[0.16em] text-[#a89f91]">
-                  {c.roomCode}
-                </span>
-
-                <div className="font-mono-num text-3xl sm:text-4xl font-semibold tracking-[0.28em] text-[#f5d29c] select-all ps-[0.28em]">
-                  {activeRoom.code}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => void handleCopyCode()}
-                  className="min-h-[40px] px-5 obsidian-btn-secondary text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2"
-                >
-                  {copied ? (
-                    <Check className="h-4 w-4 text-emerald-400" />
-                  ) : (
-                    <Copy className="h-4 w-4 text-[#d99b4c]" />
-                  )}
-                  <span>{copied ? c.copied : c.copyInvite}</span>
-                </button>
-
-                {/* Live Roster */}
+                {/* Host / Guest Roster */}
                 <div className="w-full pt-2 border-t border-[#c69a52]/16 flex flex-col gap-1.5 text-xs">
-                  <div className="flex items-center justify-between px-2.5 py-1.5 border border-[#c69a52]/20 bg-[#18130e]/85 text-[#f3ece0]">
-                    <span className="truncate font-medium">
-                      {playerName || (activeRoom.role === 'host' ? c.hostRole : c.guestRole)} ({c.youLabel})
+                  <div className="text-[10px] uppercase tracking-[0.12em] text-[#a89f91] px-0.5">
+                    {c.rosterHeading}
+                  </div>
+                  <div className="flex items-center justify-between px-2.5 py-1.5 border border-[#c69a52]/25 bg-[#18130e]/90 text-[#f3ece0]">
+                    <span className="flex items-center gap-1.5 truncate font-medium">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#f5c784] shrink-0" />
+                      <span className="truncate">
+                        {playerName || (activeRoom.role === 'host' ? c.hostRole : c.guestRole)} ({c.youLabel})
+                      </span>
                     </span>
-                    <span className="text-[10px] text-[#d99b4c] shrink-0">
+                    <span className="text-[10px] text-[#d99b4c] shrink-0 ms-2">
                       {activeRoom.role === 'host' ? c.hostRole : c.guestRole}
                     </span>
                   </div>
@@ -369,13 +446,13 @@ export function OnlineModal({
                         <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
                         <span className="truncate">{peer.name}</span>
                       </span>
-                      <span className="text-[10px] text-sky-300 shrink-0">
+                      <span className="text-[10px] text-sky-300 shrink-0 ms-2">
                         {peer.role === 'host' ? c.hostRole : c.guestRole}
                       </span>
                     </div>
                   ))}
                   {snap.peers.length === 0 && (
-                    <p className="text-[11px] text-[#bfb3a0] flex items-center justify-center gap-1.5 py-1">
+                    <p className="text-[11px] text-[#bfb3a0] flex items-center justify-center gap-1.5 py-1 border border-dashed border-[#4a3e31] bg-[#0f0c09]/70">
                       <Loader2 className="h-3 w-3 text-[#d99b4c] animate-spin shrink-0" />
                       <span>{c.waitingHost}</span>
                     </p>
@@ -383,99 +460,175 @@ export function OnlineModal({
                 </div>
               </div>
 
-              {notice && (
-                <div
-                  className={`px-3 py-2 border text-xs text-center ${
-                    notice.kind === 'err'
-                      ? 'border-[#a84a3c]/55 bg-[#24110f]/90 text-[#f2bfb6]'
-                      : notice.kind === 'ok'
-                        ? 'border-emerald-500/45 bg-emerald-950/35 text-emerald-200'
-                        : 'border-[#c69a52]/40 bg-[#1e160e]/90 text-[#e8cf9f]'
-                  }`}
-                >
-                  {notice.text}
+              {/* RIGHT COLUMN: Primary CTA, Refresh/Retry, Close/Leave Room */}
+              <div className="border border-[#c69a52]/25 bg-[#120e0a]/75 p-3 sm:p-4 flex flex-col justify-between gap-2.5">
+                <div className="flex flex-col gap-2.5">
+                  <div className="text-[10px] uppercase tracking-[0.12em] text-[#a89f91]">
+                    {c.actionsHeading}
+                  </div>
+
+                  {onEnterGame && (
+                    <button
+                      type="button"
+                      onClick={onEnterGame}
+                      className="w-full min-h-[46px] px-5 obsidian-btn-primary font-display text-sm sm:text-base font-semibold tracking-[0.08em] inline-flex items-center justify-center gap-2"
+                    >
+                      <Play className="h-4 w-4 fill-current shrink-0" />
+                      <span>{c.enterGame}</span>
+                    </button>
+                  )}
+
+                  {notice && (
+                    <div
+                      className={`px-3 py-1.5 border text-[11px] text-center leading-snug ${
+                        notice.kind === 'err'
+                          ? 'border-[#a84a3c]/55 bg-[#24110f]/90 text-[#f2bfb6]'
+                          : notice.kind === 'ok'
+                            ? 'border-emerald-500/45 bg-emerald-950/35 text-emerald-200'
+                            : 'border-[#c69a52]/40 bg-[#1e160e]/90 text-[#e8cf9f]'
+                      }`}
+                    >
+                      {notice.text}
+                    </div>
+                  )}
                 </div>
-              )}
 
-              {onEnterGame && (
-                <button
-                  type="button"
-                  onClick={onEnterGame}
-                  className="w-full min-h-[52px] px-6 obsidian-btn-primary font-display text-base font-semibold tracking-[0.12em] inline-flex items-center justify-center gap-2.5"
-                >
-                  <Play className="h-4 w-4 fill-current shrink-0" />
-                  <span>{c.enterGame}</span>
-                </button>
-              )}
-
-              <div className="flex items-center gap-2">
-                {activeRoom.mode === 'online' && (
-                  <button
-                    type="button"
-                    onClick={() => void handleRefresh()}
-                    disabled={busyAction !== null}
-                    className="flex-1 min-h-[44px] obsidian-btn-secondary text-xs sm:text-sm inline-flex items-center justify-center gap-2 disabled:opacity-50"
-                  >
-                    <RefreshCw
-                      className={`h-4 w-4 ${busyAction === 'refresh' ? 'animate-spin' : ''}`}
-                    />
-                    <span>{c.refresh}</span>
-                  </button>
+                {confirmExit ? (
+                  <div className="p-2.5 border border-[#b84237]/65 bg-[#24110f]/92 flex flex-col gap-2">
+                    <p className="text-xs font-medium text-[#f5d2cc] text-center">
+                      {activeRoom.role === 'host' ? c.confirmCloseTitle : c.confirmLeaveTitle}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleConfirmLeave()}
+                        className="flex-1 min-h-[36px] border border-[#d95f52] bg-[#7a231b] hover:bg-[#962c22] text-[#fff1ee] text-xs font-semibold transition-colors"
+                      >
+                        {c.confirmAction}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmExit(false)}
+                        className="flex-1 min-h-[36px] obsidian-btn-secondary text-xs font-medium"
+                      >
+                        {c.cancelAction}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {activeRoom.mode === 'online' &&
+                      (snap.connection === 'reconnecting' || snap.connection === 'offline') && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRetry()}
+                          disabled={busyAction !== null}
+                          className="w-full min-h-[38px] border border-[#d99b4c]/70 bg-[#2b1e11] hover:bg-[#3a2816] text-[#f5d29c] text-xs font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${busyAction === 'retry' ? 'animate-spin' : ''}`}
+                          />
+                          <span>{c.retryConnect}</span>
+                        </button>
+                      )}
+                    <div className="flex items-center gap-2">
+                      {activeRoom.mode === 'online' && snap.connection === 'online' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRefresh()}
+                          disabled={busyAction !== null}
+                          className="flex-1 min-h-[38px] obsidian-btn-secondary text-xs inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${busyAction === 'refresh' ? 'animate-spin' : ''}`}
+                          />
+                          <span>{c.refresh}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setConfirmExit(true)}
+                        className="flex-1 min-h-[38px] border border-[#8a3c34]/70 bg-[#21100e] hover:bg-[#331815] text-[#f2bfb6] text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        <span>{activeRoom.role === 'host' ? c.closeRoom : c.leaveRoom}</span>
+                      </button>
+                    </div>
+                  </div>
                 )}
-                <button
-                  type="button"
-                  onClick={() => void handleLeave()}
-                  className="flex-1 min-h-[44px] obsidian-btn-ghost text-xs sm:text-sm inline-flex items-center justify-center gap-2"
-                >
-                  <LogOut className="h-4 w-4" />
-                  <span>{c.leaveRoom}</span>
-                </button>
               </div>
             </div>
           ) : (
-            <div className="flex flex-col gap-4">
-              <button
-                type="button"
-                onClick={() => void handleCreateRoom()}
-                disabled={busyAction !== null}
-                className="w-full min-h-[54px] px-6 obsidian-btn-primary font-display text-base font-semibold tracking-[0.1em] flex items-center justify-center gap-2.5 disabled:opacity-55"
-              >
-                {busyAction === 'create' ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Plus className="h-5 w-5" />
-                )}
-                <span>{c.createRoom}</span>
-              </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 items-stretch">
+              {/* LEFT: Create Room */}
+              <div className="border border-[#c69a52]/30 bg-[#120e0a]/90 p-4 flex flex-col justify-between gap-3">
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center gap-2 text-[#f5d29c] font-display text-sm font-semibold">
+                    <ShieldCheck className="h-4 w-4 text-[#d99b4c] shrink-0" />
+                    <span>{c.createRoom}</span>
+                  </div>
+                  <p className="text-xs text-[#bfb3a0] leading-relaxed">{c.createHint}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCreateRoom()}
+                  disabled={busyAction !== null}
+                  className="w-full min-h-[46px] px-5 obsidian-btn-primary font-display text-sm sm:text-base font-semibold tracking-[0.06em] flex items-center justify-center gap-2 disabled:opacity-55"
+                >
+                  {busyAction === 'create' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Plus className="h-5 w-5" />
+                  )}
+                  <span>{c.createRoom}</span>
+                </button>
+              </div>
 
-              <div className="editorial-divider" />
-
-              <div className="flex flex-col gap-2.5">
-                <input
-                  type="text"
-                  inputMode="text"
-                  autoCapitalize="characters"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  maxLength={ROOM_CODE_LENGTH}
-                  value={joinCode}
-                  onChange={(ev) => {
-                    setJoinCode(normalizeRoomCode(ev.target.value));
-                    if (notice) setNotice(null);
-                  }}
-                  onKeyDown={(ev) => {
-                    if (ev.key === 'Enter' && joinCode.length === ROOM_CODE_LENGTH) {
-                      void handleJoinRoom();
-                    }
-                  }}
-                  placeholder={c.codePlaceholder}
-                  className="w-full h-12 px-4 bg-[#0b0907] border border-[#5a4a36] text-center font-mono-num text-lg tracking-[0.22em] text-[#f5d29c] placeholder:text-[#7f7363] placeholder:text-xs placeholder:tracking-normal focus:outline-none focus:border-[#d99b4c]"
-                />
+              {/* RIGHT: Join Room */}
+              <div className="border border-[#c69a52]/25 bg-[#120e0a]/80 p-4 flex flex-col justify-between gap-3">
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center gap-2 text-[#f3ece0] font-display text-sm font-semibold">
+                    <DoorOpen className="h-4 w-4 text-[#d99b4c] shrink-0" />
+                    <span>{c.joinTitle}</span>
+                  </div>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    inputMode="text"
+                    autoCapitalize="characters"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    maxLength={ROOM_CODE_LENGTH}
+                    value={joinCode}
+                    onChange={(ev) => {
+                      setJoinCode(normalizeRoomCode(ev.target.value));
+                      if (notice) setNotice(null);
+                    }}
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'Enter' && joinCode.length === ROOM_CODE_LENGTH) {
+                        void handleJoinRoom();
+                      }
+                    }}
+                    placeholder={c.codePlaceholder}
+                    className="w-full h-11 px-3 bg-[#0b0907] border border-[#5a4a36] text-center font-mono-num text-base tracking-[0.22em] text-[#f5d29c] placeholder:text-[#7f7363] placeholder:text-xs placeholder:tracking-normal focus:outline-none focus:border-[#d99b4c]"
+                  />
+                  {notice && (
+                    <div
+                      className={`px-3 py-1.5 border text-[11px] text-center ${
+                        notice.kind === 'err'
+                          ? 'border-[#a84a3c]/55 bg-[#24110f]/90 text-[#f2bfb6]'
+                          : 'border-[#c69a52]/40 bg-[#1e160e]/90 text-[#e8cf9f]'
+                      }`}
+                    >
+                      {notice.text}
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => void handleJoinRoom()}
                   disabled={busyAction !== null || joinCode.length !== ROOM_CODE_LENGTH}
-                  className="w-full min-h-[48px] px-6 obsidian-btn-secondary font-display text-sm sm:text-base font-semibold tracking-[0.08em] flex items-center justify-center gap-2 disabled:opacity-45"
+                  className="w-full min-h-[44px] px-5 obsidian-btn-secondary font-display text-sm font-semibold tracking-[0.06em] flex items-center justify-center gap-2 disabled:opacity-45"
                 >
                   {busyAction === 'join' ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -485,18 +638,6 @@ export function OnlineModal({
                   <span>{c.joinRoom}</span>
                 </button>
               </div>
-
-              {notice && (
-                <div
-                  className={`px-3 py-2 border text-xs text-center ${
-                    notice.kind === 'err'
-                      ? 'border-[#a84a3c]/55 bg-[#24110f]/90 text-[#f2bfb6]'
-                      : 'border-[#c69a52]/40 bg-[#1e160e]/90 text-[#e8cf9f]'
-                  }`}
-                >
-                  {notice.text}
-                </div>
-              )}
             </div>
           )}
         </div>

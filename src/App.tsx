@@ -1,20 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Award,
   BookOpen,
   Cloud,
   Compass,
+  Crown,
   Flame,
   Globe,
   Info,
+  Lock,
   Maximize2,
   Minimize2,
   MoreHorizontal,
+  Palette,
   Play,
   Settings,
   Shield,
   Sliders,
   Sparkles,
   Swords,
+  Target,
   Volume2,
   VolumeX,
   X,
@@ -29,6 +34,7 @@ import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { OnlineModal } from './components/OnlineModal';
 import { OwnerAdminModal, OwnerPasscodeModal } from './components/OwnerAdminModals';
 import { ShrineView } from './components/ShrineView';
+import { ThemePickerModal } from './components/ThemePickerModal';
 import { TitleCanvas } from './components/TitleCanvas';
 import { TouchControls } from './components/TouchControls';
 import { WardrobeModal } from './components/WardrobePanel';
@@ -36,6 +42,19 @@ import { WorldMapModal } from './components/WorldMapModal';
 import { soundEngine } from './game/audio';
 import { getDifficultyConfig, isDifficultyLower } from './game/difficulty';
 import { SoulsEngine } from './game/engine';
+import {
+  computeStoryPathGuidance,
+  computeWaypointHint,
+  GateClueInfo,
+  getTrackedObjectiveFromClue,
+} from './game/gateGuidance';
+import { applyUiTheme, getUiThemeById, UiThemeId } from './game/themes';
+import {
+  DEFAULT_TITLE_ID,
+  evaluateNewTitles,
+  getTitleName,
+  rollModestReward,
+} from './game/titlesRewards';
 import {
   ASH_SPELLS,
   canEquipCharm,
@@ -112,7 +131,9 @@ import {
   getExpansionStrings,
   getKeyLabel,
   getLanguageMeta,
+  getLoreLocalized,
   getProgressionStrings,
+  getRoomNameByEnglish,
   getTierName,
   getUiStrings,
   getViewportStrings,
@@ -168,6 +189,7 @@ export default function App() {
   const [hudEditorOpen, setHudEditorOpen] = useState<boolean>(false);
   const [codexOpen, setCodexOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [themeModalOpen, setThemeModalOpen] = useState<boolean>(false);
   const [creditsOpen, setCreditsOpen] = useState<boolean>(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
   const [loadoutOpen, setLoadoutOpen] = useState<boolean>(false);
@@ -193,6 +215,7 @@ export default function App() {
   const [passcodeModalOpen, setPasscodeModalOpen] = useState<boolean>(false);
   const [adminModalOpen, setAdminModalOpen] = useState<boolean>(false);
   const [onlineModalOpen, setOnlineModalOpen] = useState<boolean>(false);
+  const [lockedGateClue, setLockedGateClue] = useState<GateClueInfo | null>(null);
   const [roomSnap, setRoomSnap] = useState<RoomSnapshot>(() => roomsService.getSnapshot());
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -220,6 +243,10 @@ export default function App() {
     document.title = `${t.gameTitle} — Action Platformer RPG`;
   }, [langMeta, t.gameTitle]);
 
+  useEffect(() => {
+    applyUiTheme(save.uiTheme);
+  }, [save.uiTheme]);
+
   const updateSave = useCallback((updater: (prev: SaveData) => SaveData) => {
     setSave((prev) => {
       const next = updater(prev);
@@ -228,6 +255,25 @@ export default function App() {
       return next;
     });
   }, []);
+
+  const handleSelectTheme = useCallback(
+    (themeId: UiThemeId) => {
+      soundEngine.unlock();
+      soundEngine.playUiTick();
+      applyUiTheme(themeId);
+      updateSave((prev) => ({ ...prev, uiTheme: themeId }));
+    },
+    [updateSave]
+  );
+
+  const handleToggleStoryTracker = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playUiTick();
+    updateSave((prev) => ({
+      ...prev,
+      storyTrackerEnabled: !(prev.storyTrackerEnabled !== false),
+    }));
+  }, [updateSave]);
 
   const activeCoopRole: 'solo' | 'host' | 'guest' =
     roomSnap.room && roomSnap.room.mode === 'online'
@@ -421,10 +467,52 @@ export default function App() {
         );
       },
       onDoorOpened: (doorId) => {
+        let newlyOpened = false;
+        let gainedTitles: string[] = [];
+        let reward: ReturnType<typeof rollModestReward> | null = null;
         updateSave((prev) => {
           const cur = prev.openedDoors ?? [];
-          return cur.includes(doorId) ? prev : { ...prev, openedDoors: [...cur, doorId] };
+          if (cur.includes(doorId)) return prev;
+          newlyOpened = true;
+          const nextDoors = [...cur, doorId];
+          gainedTitles = evaluateNewTitles(prev, { type: 'door', doorCount: nextDoors.length });
+          const nextTitles = Array.from(
+            new Set<string>([DEFAULT_TITLE_ID, ...(prev.unlockedTitles ?? []), ...gainedTitles])
+          );
+          reward = rollModestReward('gate', 1);
+          const nextEmbers = reward.kind === 'ash' ? prev.embers + reward.amount : prev.embers;
+          const nextResources =
+            reward.kind === 'resource'
+              ? {
+                  ...prev.resources,
+                  [reward.resource]: prev.resources[reward.resource] + reward.amount,
+                }
+              : prev.resources;
+          return {
+            ...prev,
+            openedDoors: nextDoors,
+            unlockedTitles: nextTitles,
+            equippedTitle: prev.equippedTitle ?? DEFAULT_TITLE_ID,
+            embers: nextEmbers,
+            resources: nextResources,
+          };
         });
+        if (newlyOpened && reward) {
+          const r = reward as ReturnType<typeof rollModestReward>;
+          if (r.kind === 'flask') engineRef.current?.refillOneFlask();
+          const curLang = langRef.current;
+          const rewardLabel = curLang === 'ar' ? r.labelAr : r.labelEn;
+          const titleMsg =
+            gainedTitles.length > 0
+              ? ` · ${curLang === 'ar' ? 'لقب جديد' : 'New Title'}: ${getTitleName(curLang, gainedTitles[0])}`
+              : '';
+          setViewportToast(`${curLang === 'ar' ? 'فُتحت البوابة' : 'Gate Unsealed'} (${rewardLabel})${titleMsg}`);
+          if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = window.setTimeout(() => setViewportToast(null), 4600);
+        }
+      },
+      onLockedGateInteract: (clue) => {
+        setLockedGateClue(clue);
       },
       onCollectResource: (kind, amount, nodeId) => {
         updateSave((prev) => {
@@ -532,10 +620,11 @@ export default function App() {
         setScreen('BOSS_RUSH_VICTORY');
       },
       onBossDefeated: (bossId, stats) => {
+        let gainedTitles: string[] = [];
+        let modestBonus: ReturnType<typeof rollModestReward> | null = null;
         updateSave((prev) => {
-          const nextDefeated = prev.defeatedBosses.includes(bossId)
-            ? prev.defeatedBosses
-            : [...prev.defeatedBosses, bossId];
+          const firstClear = !prev.defeatedBosses.includes(bossId);
+          const nextDefeated = firstClear ? [...prev.defeatedBosses, bossId] : prev.defeatedBosses;
           const prevBest = prev.bestTimes[bossId];
           const nextBestTimes =
             prevBest === undefined || stats.elapsedSec < prevBest
@@ -545,22 +634,52 @@ export default function App() {
             stats.grantedKey && !prev.unlockedKeys.includes(stats.grantedKey)
               ? [...prev.unlockedKeys, stats.grantedKey]
               : prev.unlockedKeys;
-          const nextResources = stats.bonusResource
+          const nextResourcesBase = stats.bonusResource
             ? {
                 ...prev.resources,
                 [stats.bonusResource.kind]:
                   prev.resources[stats.bonusResource.kind] + stats.bonusResource.amount,
               }
             : prev.resources;
+          const nextTitlesArr = evaluateNewTitles(
+            { ...prev, defeatedBosses: nextDefeated },
+            { type: 'boss', bossId, keyId: stats.grantedKey ?? undefined }
+          );
+          gainedTitles = nextTitlesArr;
+          const unlockedTitles = Array.from(
+            new Set<string>([DEFAULT_TITLE_ID, ...(prev.unlockedTitles ?? []), ...nextTitlesArr])
+          );
+          let nextEmbers = prev.embers + stats.rewardEmbers;
+          let nextResources = nextResourcesBase;
+          if (firstClear) {
+            modestBonus = rollModestReward('boss', Math.max(1, Math.min(6, nextDefeated.length)));
+            if (modestBonus.kind === 'ash') {
+              nextEmbers += modestBonus.amount;
+            } else if (modestBonus.kind === 'resource') {
+              nextResources = {
+                ...nextResources,
+                [modestBonus.resource]: nextResources[modestBonus.resource] + modestBonus.amount,
+              };
+            }
+          }
+          const clearedTracked =
+            prev.trackedObjective &&
+            (prev.trackedObjective.targetRoomId === prev.currentRoomId ||
+              (stats.grantedKey && prev.trackedObjective.gateKey === stats.grantedKey))
+              ? null
+              : prev.trackedObjective;
           const autoRelic =
             prev.equippedRelic === 'none' && stats.relicId ? stats.relicId : prev.equippedRelic;
           return {
             ...prev,
-            embers: prev.embers + stats.rewardEmbers,
+            embers: nextEmbers,
             defeatedBosses: nextDefeated,
             bestTimes: nextBestTimes,
             equippedRelic: autoRelic,
             unlockedKeys: nextKeys,
+            unlockedTitles,
+            equippedTitle: prev.equippedTitle ?? DEFAULT_TITLE_ID,
+            trackedObjective: clearedTracked,
             resources: nextResources,
             questProgress: {
               ...prev.questProgress,
@@ -572,6 +691,26 @@ export default function App() {
         });
         if (stats.grantedKey) {
           engineRef.current?.pushExternalToast('key', 1, getKeyLabel(langRef.current, stats.grantedKey));
+        }
+        if (modestBonus) {
+          const mb = modestBonus as ReturnType<typeof rollModestReward>;
+          if (mb.kind === 'flask') engineRef.current?.refillOneFlask();
+          const curLang = langRef.current;
+          const rewardLabel = curLang === 'ar' ? mb.labelAr : mb.labelEn;
+          const titleMsg =
+            gainedTitles.length > 0
+              ? ` · ${curLang === 'ar' ? 'لقب جديد' : 'New Title'}: ${getTitleName(curLang, gainedTitles[0])}`
+              : '';
+          setViewportToast(`${curLang === 'ar' ? 'مكافأة النصر' : 'Victory Bonus'} (${rewardLabel})${titleMsg}`);
+          if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = window.setTimeout(() => setViewportToast(null), 5000);
+        } else if (gainedTitles.length > 0) {
+          const curLang = langRef.current;
+          setViewportToast(
+            `${curLang === 'ar' ? 'لقب جديد' : 'New Title'}: ${getTitleName(curLang, gainedTitles[0])}`
+          );
+          if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = window.setTimeout(() => setViewportToast(null), 4600);
         }
       },
       onOpenChest: (chest) => {
@@ -946,7 +1085,10 @@ export default function App() {
           saveRef.current.language,
           saveRef.current.muted,
           saveRef.current.orientationMode ?? 'auto',
-          saveRef.current.graphicsQuality ?? 'medium'
+          saveRef.current.graphicsQuality ?? 'medium',
+          saveRef.current.touchHud,
+          saveRef.current.uiTheme ?? 'obsidian_gold',
+          saveRef.current.storyTrackerEnabled ?? true
         );
         persistSaveData(fresh);
         setSave(fresh);
@@ -1066,7 +1208,10 @@ export default function App() {
           saveRef.current.language,
           saveRef.current.muted,
           saveRef.current.orientationMode ?? 'auto',
-          saveRef.current.graphicsQuality ?? 'medium'
+          saveRef.current.graphicsQuality ?? 'medium',
+          saveRef.current.touchHud,
+          saveRef.current.uiTheme ?? 'obsidian_gold',
+          saveRef.current.storyTrackerEnabled ?? true
         );
         if (targetRoomId) {
           fresh.currentRoomId = targetRoomId;
@@ -1315,6 +1460,9 @@ export default function App() {
           embers: nextEmbers,
           skinTokens: nextTokens,
           resources: nextResources,
+          purchasedPaidSkins: skin.isPaid
+            ? Array.from(new Set([...(prev.purchasedPaidSkins ?? []), skinId]))
+            : prev.purchasedPaidSkins,
           unlockedSkins: [...prev.unlockedSkins, skinId],
           equippedSkin: skinId,
         };
@@ -1627,7 +1775,10 @@ export default function App() {
       saveRef.current.language,
       saveRef.current.muted,
       saveRef.current.orientationMode ?? 'auto',
-      saveRef.current.graphicsQuality ?? 'medium'
+      saveRef.current.graphicsQuality ?? 'medium',
+      saveRef.current.touchHud,
+      saveRef.current.uiTheme ?? 'obsidian_gold',
+      saveRef.current.storyTrackerEnabled ?? true
     );
     const nextSave: SaveData = {
       ...fresh,
@@ -1761,6 +1912,7 @@ export default function App() {
     soundEngine.playLevelUp();
     updateSave((prev) => ({
       ...prev,
+      purchasedPaidSkins: CHARACTER_SKINS.filter((s) => s.isPaid).map((s) => s.id),
       unlockedSkins: CHARACTER_SKINS.map((s) => s.id),
       unlockedSwordSkins: SWORD_SKINS.map((s) => s.id),
     }));
@@ -2095,7 +2247,10 @@ export default function App() {
           className="fixed inset-0 z-30 flex flex-col justify-between overflow-y-auto overflow-x-hidden"
           style={{ WebkitOverflowScrolling: 'touch' }}
         >
-          <TitleCanvas graphicsQuality={save.graphicsQuality ?? 'medium'} />
+          <TitleCanvas
+            graphicsQuality={save.graphicsQuality ?? 'medium'}
+            uiTheme={save.uiTheme}
+          />
           <div className="pointer-events-none fixed inset-0 bg-gradient-to-t from-[#080706]/88 via-transparent to-[#080706]/62" />
 
           <div className="relative pt-[max(14px,calc(env(safe-area-inset-top)+8px))] px-5 sm:px-8 flex items-center justify-between gap-3 shrink-0">
@@ -2122,6 +2277,31 @@ export default function App() {
               )}
             </div>
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {(() => {
+                const activeTheme = getUiThemeById(save.uiTheme);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      soundEngine.playUiTick();
+                      setThemeModalOpen(true);
+                    }}
+                    aria-label={lang === 'ar' ? 'الثيم' : 'Theme'}
+                    className="flex h-9 sm:h-10 px-2.5 sm:px-3 items-center gap-1.5 obsidian-btn-ghost text-xs whitespace-nowrap"
+                  >
+                    <Palette className="h-3.5 w-3.5 text-[var(--theme-accent-bright)] shrink-0" />
+                    <span className="hidden sm:inline">
+                      {lang === 'ar' ? `الثيم: ${activeTheme.nameAr}` : activeTheme.nameEn}
+                    </span>
+                    <span className="inline sm:hidden">{lang === 'ar' ? 'الثيم' : 'Theme'}</span>
+                    <span
+                      className="h-2.5 w-2.5 rounded-full border border-white/30 shrink-0"
+                      style={{ backgroundColor: activeTheme.swatch[1] }}
+                    />
+                  </button>
+                );
+              })()}
               <button
                 type="button"
                 onClick={handleToggleFullscreen}
@@ -2129,7 +2309,7 @@ export default function App() {
                 title={isFullscreen ? v.exitFullscreen : v.fullscreen}
                 className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center transition-colors ${
                   isFullscreen
-                    ? 'border border-[#d99b4c]/70 bg-[#231b12]/80 text-[#f5c784] backdrop-blur-md'
+                    ? 'border border-[var(--theme-border-strong)] bg-[#231b12]/80 text-[var(--theme-accent-bright)] backdrop-blur-md'
                     : 'obsidian-btn-ghost'
                 }`}
               >
@@ -2254,13 +2434,13 @@ export default function App() {
           onClick={() => setMoreMenuOpen(false)}
         >
           <div
-            className="w-full max-w-lg obsidian-panel animate-panel-enter p-5 sm:p-6 flex flex-col gap-4 max-h-[86vh] overflow-y-auto"
+            className="w-full max-w-lg obsidian-panel animate-panel-enter p-5 sm:p-6 flex flex-col gap-4 max-h-[92dvh] overflow-y-auto touch-auto"
             style={{ WebkitOverflowScrolling: 'touch' }}
             onClick={(ev) => ev.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <MoreHorizontal className="h-5 w-5 text-[#f5c784]" />
+                <MoreHorizontal className="h-5 w-5 text-[var(--theme-accent-bright)]" />
                 <h2 className="font-display text-lg sm:text-xl font-semibold tracking-[0.14em] text-[#f5efe4]">
                   {m.moreTitle}
                 </h2>
@@ -2286,7 +2466,7 @@ export default function App() {
                   onClick={() => { setMoreMenuOpen(false); setWardrobeInitialMode('skins'); setWardrobeOpen(true); }}
                   className="min-h-[44px] px-3.5 obsidian-btn-secondary text-xs sm:text-sm font-medium flex items-center justify-start gap-2.5"
                 >
-                  <Sparkles className="h-4 w-4 text-[#f5c784] shrink-0" />
+                  <Sparkles className="h-4 w-4 text-[var(--theme-accent-bright)] shrink-0" />
                   <span className="truncate">{m.customizeSkins}</span>
                 </button>
                 <button
@@ -2294,7 +2474,7 @@ export default function App() {
                   onClick={() => { setMoreMenuOpen(false); setWardrobeInitialMode('swords'); setWardrobeOpen(true); }}
                   className="min-h-[44px] px-3.5 obsidian-btn-secondary text-xs sm:text-sm font-medium flex items-center justify-start gap-2.5"
                 >
-                  <Swords className="h-4 w-4 text-[#f5c784] shrink-0" />
+                  <Swords className="h-4 w-4 text-[var(--theme-accent-bright)] shrink-0" />
                   <span className="truncate">{m.customizeSwords}</span>
                 </button>
                 <button
@@ -2315,7 +2495,7 @@ export default function App() {
                   onClick={() => { setMoreMenuOpen(false); setHudEditorOpen(true); }}
                   className="min-h-[44px] px-3.5 obsidian-btn-secondary text-xs sm:text-sm font-medium flex items-center justify-start gap-2.5"
                 >
-                  <Sliders className="h-4 w-4 text-[#d99b4c] shrink-0" />
+                  <Sliders className="h-4 w-4 text-[var(--theme-accent)] shrink-0" />
                   <span className="truncate">{m.customizeHud}</span>
                 </button>
               </div>
@@ -2341,6 +2521,41 @@ export default function App() {
                 >
                   <Settings className="h-4 w-4 text-[#c6b9a5] shrink-0" />
                   <span className="truncate">{t.settings}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setMoreMenuOpen(false); setThemeModalOpen(true); }}
+                  className="min-h-[42px] px-3 obsidian-btn-ghost text-xs sm:text-sm flex items-center justify-start gap-2"
+                >
+                  <Palette className="h-4 w-4 text-[var(--theme-accent-bright)] shrink-0" />
+                  <span className="truncate">{lang === 'ar' ? 'الثيم' : 'Theme'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleStoryTracker}
+                  className="min-h-[42px] px-3 obsidian-btn-ghost text-xs sm:text-sm flex items-center justify-between gap-1.5 col-span-2 sm:col-span-2"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Compass className="h-4 w-4 text-[var(--theme-accent-bright)] shrink-0" />
+                    <span className="truncate">
+                      {lang === 'ar' ? 'تتبع مسار القصة' : 'Story Path Tracker'}
+                    </span>
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 text-[10px] font-bold border shrink-0 ${
+                      save.storyTrackerEnabled !== false
+                        ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-300'
+                        : 'border-[#4a4035] bg-[#120e0a] text-[#9a8c7b]'
+                    }`}
+                  >
+                    {save.storyTrackerEnabled !== false
+                      ? lang === 'ar'
+                        ? 'مفعّل'
+                        : 'ON'
+                      : lang === 'ar'
+                        ? 'معطّل'
+                        : 'OFF'}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -2388,6 +2603,13 @@ export default function App() {
             onUnlockSkin={handleUnlockSkin}
             onEquipSkin={handleEquipSkin}
             onEquipSwordSkin={handleEquipSwordSkin}
+            onEquipTitle={(titleId) => {
+              soundEngine.playUiTick();
+              updateSave((prev) => ({ ...prev, equippedTitle: titleId }));
+              showViewportToast(
+                `${lang === 'ar' ? 'تم تجهيز اللقب' : 'Title Equipped'}: ${getTitleName(lang, titleId)}`
+              );
+            }}
             onClaimQuest={handleClaimQuest}
             onFastTravel={handleRespawnAtShrine}
             onOpenMap={() => openMap('SHRINE')}
@@ -2420,14 +2642,100 @@ export default function App() {
               setScreen('PAUSED');
             }}
             activeRoomCode={roomSnap.room?.code ?? null}
+            activeRoomRole={roomSnap.room?.role ?? null}
             activeRoomConnected={
               roomSnap.room?.status === 'connected' && roomSnap.connection === 'online'
             }
             activeRoomPeerCount={roomSnap.room?.peerCount}
             activeRoomMaxPeers={roomSnap.room?.maxPeers}
             onOpenRoom={handleOpenRoomFromHud}
+            onLeaveRoom={() => {
+              void roomsService.leaveRoom();
+            }}
             onSkipBossIntro={() => engineRef.current?.skipBossIntro()}
+            equippedTitleId={save.equippedTitle ?? DEFAULT_TITLE_ID}
+            waypointHint={computeWaypointHint(
+              hud.roomId,
+              save.trackedObjective,
+              lang
+            )}
+            storyGuidance={
+              save.storyTrackerEnabled !== false
+                ? computeStoryPathGuidance(save, hud.roomId, lang)
+                : null
+            }
+            onClearWaypoint={() =>
+              updateSave((prev) => ({ ...prev, trackedObjective: null }))
+            }
           />
+          {/* Non-Blocking Sealed Gate Clue Card (top-edge, never blocks center of screen) */}
+          {lockedGateClue && (
+            <div
+              dir={lang === 'ar' ? 'rtl' : 'ltr'}
+              className="pointer-events-auto fixed top-[64px] inset-x-0 z-30 flex justify-center px-3"
+            >
+              <div className="w-full max-w-md border border-[#d99b4c]/75 bg-[#140f0a]/94 shadow-2xl px-3.5 py-2.5 flex flex-col gap-1.5 backdrop-blur-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Lock className="h-3.5 w-3.5 text-[#f5c784] shrink-0" />
+                    <span className="font-display text-xs sm:text-sm font-semibold text-[#f5d29c] truncate">
+                      {lang === 'ar' ? lockedGateClue.titleAr : lockedGateClue.titleEn}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLockedGateClue(null)}
+                    aria-label={lang === 'ar' ? 'إغلاق' : 'Dismiss'}
+                    className="text-[#b8ae9f] hover:text-white shrink-0"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <p className="text-[11px] text-[#e6dcd0] leading-snug">
+                  {lang === 'ar' ? lockedGateClue.howToUnlockAr : lockedGateClue.howToUnlockEn}
+                </p>
+                <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
+                  <span className="text-[10px] text-[#c7baa6] truncate">
+                    {lang === 'ar' ? 'الموقع: ' : 'Location: '}
+                    {lang === 'ar' ? lockedGateClue.locationAr : lockedGateClue.locationEn}
+                  </span>
+                  {(() => {
+                    const isTrackingThis =
+                      save.trackedObjective?.gateKey === lockedGateClue.gateKey;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateSave((prev) => ({
+                            ...prev,
+                            trackedObjective: isTrackingThis
+                              ? null
+                              : getTrackedObjectiveFromClue(lockedGateClue),
+                          }));
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 border text-[10px] font-semibold shrink-0 transition-colors ${
+                          isTrackingThis
+                            ? 'border-emerald-500/70 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/60'
+                            : 'border-[#d99b4c]/80 bg-[#2a1d10] text-[#f5d29c] hover:bg-[#3a2815]'
+                        }`}
+                      >
+                        <Target className="h-3 w-3 shrink-0" />
+                        <span>
+                          {isTrackingThis
+                            ? lang === 'ar'
+                              ? 'إلغاء التتبع'
+                              : 'Stop Tracking'
+                            : lang === 'ar'
+                              ? 'تتبع الهدف'
+                              : 'Track Objective'}
+                        </span>
+                      </button>
+                    );
+                  })()}
+                </div>
+              </div>
+            </div>
+          )}
           <TouchControls
             visible={
               touchActive &&
@@ -2486,28 +2794,31 @@ export default function App() {
       )}
 
       {/* Non-Blocking Lore Stele Toast Card (top-edge, never blocks player/boss center) */}
-      {activeLore && (screen === 'FIGHTING' || screen === 'LORE') && (
-        <button
-          type="button"
-          onClick={handleCloseLore}
-          className="fixed top-[68px] sm:top-[76px] left-1/2 -translate-x-1/2 z-30 w-[min(92vw,420px)] text-start px-3.5 py-2 rounded border border-[#c99b56]/70 bg-[#14100c]/92 shadow-[0_8px_24px_rgba(0,0,0,0.72)] backdrop-blur-sm transition-opacity hover:border-[#f5c784]"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <BookOpen className="h-3.5 w-3.5 text-[#e8c682] shrink-0" />
-              <span className="font-display text-xs font-semibold tracking-[0.08em] text-[#f5e3c1] truncate">
-                {activeLore.title}
+      {activeLore && (screen === 'FIGHTING' || screen === 'LORE') && (() => {
+        const loreLoc = getLoreLocalized(lang, activeLore.id, activeLore.title, activeLore.text);
+        return (
+          <button
+            type="button"
+            onClick={handleCloseLore}
+            className="fixed top-[68px] sm:top-[76px] left-1/2 -translate-x-1/2 z-30 w-[min(92vw,420px)] text-start px-3.5 py-2 rounded border border-[#c99b56]/70 bg-[#14100c]/92 shadow-[0_8px_24px_rgba(0,0,0,0.72)] backdrop-blur-sm transition-opacity hover:border-[#f5c784]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <BookOpen className="h-3.5 w-3.5 text-[#e8c682] shrink-0" />
+                <span className="font-display text-xs font-semibold tracking-[0.08em] text-[#f5e3c1] truncate">
+                  {loreLoc.title}
+                </span>
+              </div>
+              <span className="text-[9px] font-mono-num text-[#a89c8a] shrink-0">
+                {getMenuStrings(lang).loreDismissHint}
               </span>
             </div>
-            <span className="text-[9px] font-mono-num text-[#a89c8a] shrink-0">
-              {getMenuStrings(lang).loreDismissHint}
-            </span>
-          </div>
-          <p className="text-[11px] text-[#d9d0c1]/95 leading-snug italic mt-1 line-clamp-2">
-            {activeLore.text}
-          </p>
-        </button>
-      )}
+            <p className="text-[11px] text-[#d9d0c1]/95 leading-snug italic mt-1 line-clamp-2">
+              {loreLoc.text}
+            </p>
+          </button>
+        );
+      })()}
 
       {/* PAUSE OVERLAY */}
       {screen === 'PAUSED' && (
@@ -2519,7 +2830,7 @@ export default function App() {
               </h2>
               {hud && (
                 <p className="text-xs text-[#a89f91] mt-1 font-mono-num">
-                  {hud.roomName} · {getTierName(lang, hud.regionTier)} · {completionPct}%
+                  {getRoomNameByEnglish(lang, hud.roomName)} · {getTierName(lang, hud.regionTier)} · {completionPct}%
                 </p>
               )}
               <div className="editorial-divider mt-3" />
@@ -2699,68 +3010,98 @@ export default function App() {
         onQuitToTitle={handleQuitToTitle}
       />
 
-      {/* FINAL VICTORY MODAL (after Cinderheart / Boss #30) */}
+      {/* FINAL VICTORY MODAL (2-Column Native Landscape Redesign) */}
       {screen === 'VICTORY' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/82 backdrop-blur-sm px-5">
-          <div className="w-full max-w-md obsidian-panel animate-panel-enter p-6 sm:p-8 flex flex-col gap-5 text-center">
-            <div>
-              <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-[0.14em] text-[#f5d896]">
-                {w.finalVictoryTitle}
-              </h2>
-              <p className="text-xs sm:text-sm text-[#c5b9a6] mt-2">{w.finalVictorySub}</p>
-            </div>
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/84 backdrop-blur-sm p-3 sm:p-5">
+          <div className="w-full max-w-3xl max-h-[92dvh] flex flex-col obsidian-panel animate-panel-enter overflow-hidden">
+            <div className="overflow-y-auto touch-auto p-4 sm:p-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 items-center">
+                {/* Left Column: Ending Summary, Equipped Title, and Stats */}
+                <div className="flex flex-col items-center md:items-start text-center md:text-start gap-3.5">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--theme-border-strong)] bg-black/50 text-[var(--theme-accent-bright)] shrink-0">
+                      <Crown className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="font-display text-xl sm:text-2xl font-semibold tracking-[0.12em] text-[#f5d896] leading-tight">
+                        {w.finalVictoryTitle}
+                      </h2>
+                      <p className="text-xs sm:text-sm text-[#c5b9a6] mt-0.5 leading-snug">
+                        {w.finalVictorySub}
+                      </p>
+                    </div>
+                  </div>
 
-            <div className="editorial-divider" />
-            <div className="grid grid-cols-3 gap-3 py-1 font-mono-num">
-              <div>
-                <p className="text-[11px] text-[#918779]">{w.progress}</p>
-                <p className="text-base text-[#efe8dc] mt-0.5">{completionPct}%</p>
-              </div>
-              <div>
-                <p className="text-[11px] text-[#918779]">{w.playTime}</p>
-                <p className="text-base text-[#efe8dc] mt-0.5">{formatTime(save.playTimeSec)}</p>
-              </div>
-              <div>
-                <p className="text-[11px] text-[#918779]">{w.difficulty}</p>
-                <p className="text-xs mt-1 font-semibold" style={{ color: diffCfg.badgeColor }}>
-                  {diffLoc.name}
-                  {save.difficultyLockedDown ? ' *' : ''}
-                </p>
-              </div>
-            </div>
-            <div className="editorial-divider" />
+                  <div className="editorial-divider w-full" />
 
-            <div className="flex flex-col gap-2.5">
-              <button
-                type="button"
-                onClick={handleContinueWorld}
-                className="min-h-[48px] w-full obsidian-btn-primary font-display text-sm font-semibold tracking-[0.12em]"
-              >
-                {w.continueExploring}
-              </button>
-              <button
-                type="button"
-                onClick={() => setNgPlusModalOpen(true)}
-                className="min-h-[46px] w-full obsidian-btn-secondary font-display text-sm font-semibold tracking-[0.1em] flex items-center justify-center gap-2"
-              >
-                <Flame className="h-4 w-4 text-[#f5b971]" />
-                {formatStr(e.ngPlusBtn, { n: save.ngPlusCycle + 1 })}
-              </button>
-              <button
-                type="button"
-                onClick={() => setBossRushModalOpen(true)}
-                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2"
-              >
-                <Swords className="h-4 w-4 text-[#f5c784]" />
-                {e.bossRushBtn}
-              </button>
-              <button
-                type="button"
-                onClick={handleQuitToTitle}
-                className="min-h-[44px] w-full obsidian-btn-ghost text-sm"
-              >
-                {w.quitToTitle}
-              </button>
+                  <div className="grid grid-cols-3 gap-2.5 w-full font-mono-num">
+                    <div className="obsidian-card p-2.5 text-center">
+                      <p className="text-[10px] text-[#918779]">{w.progress}</p>
+                      <p className="text-sm sm:text-base font-semibold text-[#efe8dc] mt-0.5">
+                        {completionPct}%
+                      </p>
+                    </div>
+                    <div className="obsidian-card p-2.5 text-center">
+                      <p className="text-[10px] text-[#918779]">{w.playTime}</p>
+                      <p className="text-sm sm:text-base font-semibold text-[#efe8dc] mt-0.5">
+                        {formatTime(save.playTimeSec)}
+                      </p>
+                    </div>
+                    <div className="obsidian-card p-2.5 text-center">
+                      <p className="text-[10px] text-[#918779]">{w.difficulty}</p>
+                      <p
+                        className="text-xs sm:text-sm mt-1 font-semibold truncate"
+                        style={{ color: diffCfg.badgeColor }}
+                      >
+                        {diffLoc.name}
+                        {save.difficultyLockedDown ? ' *' : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 text-xs text-[#cbbda7]">
+                    <Award className="h-4 w-4 text-[var(--theme-accent-bright)] shrink-0" />
+                    <span>
+                      {getTitleName(lang, save.equippedTitle ?? DEFAULT_TITLE_ID)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Right Column: Primary Action Stack */}
+                <div className="flex flex-col gap-2.5 w-full">
+                  <button
+                    type="button"
+                    onClick={handleContinueWorld}
+                    className="min-h-[46px] w-full obsidian-btn-primary font-display text-sm font-semibold tracking-[0.12em] flex items-center justify-center gap-2"
+                  >
+                    <Compass className="h-4 w-4 shrink-0" />
+                    {w.continueExploring}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNgPlusModalOpen(true)}
+                    className="min-h-[44px] w-full obsidian-btn-secondary font-display text-sm font-semibold tracking-[0.1em] flex items-center justify-center gap-2"
+                  >
+                    <Flame className="h-4 w-4 text-[var(--theme-accent-bright)] shrink-0" />
+                    {formatStr(e.ngPlusBtn, { n: save.ngPlusCycle + 1 })}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBossRushModalOpen(true)}
+                    className="min-h-[42px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2"
+                  >
+                    <Swords className="h-4 w-4 text-[var(--theme-accent-bright)] shrink-0" />
+                    {e.bossRushBtn}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleQuitToTitle}
+                    className="min-h-[42px] w-full obsidian-btn-ghost text-sm"
+                  >
+                    {w.quitToTitle}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -2768,8 +3109,8 @@ export default function App() {
 
       {/* Overwrite Confirmation Modal */}
       {confirmOverwrite && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 backdrop-blur-sm p-5">
-          <div className="w-full max-w-sm obsidian-panel-crimson animate-panel-enter p-6 flex flex-col gap-4 text-center">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 backdrop-blur-sm p-3 sm:p-5">
+          <div className="w-full max-w-sm max-h-[92dvh] overflow-y-auto touch-auto obsidian-panel-crimson animate-panel-enter p-5 sm:p-6 flex flex-col gap-4 text-center">
             <h3 className="font-display text-lg font-semibold tracking-wide text-[#f3ece0]">
               {w.confirmNewGame}
             </h3>
@@ -2903,6 +3244,13 @@ export default function App() {
         onUnlockSkin={handleUnlockSkin}
         onEquipSkin={handleEquipSkin}
         onEquipSwordSkin={handleEquipSwordSkin}
+        onEquipTitle={(titleId) => {
+          soundEngine.playUiTick();
+          updateSave((prev) => ({ ...prev, equippedTitle: titleId }));
+          showViewportToast(
+            `${lang === 'ar' ? 'تم تجهيز اللقب' : 'Title Equipped'}: ${getTitleName(lang, titleId)}`
+          );
+        }}
         onClaimQuest={handleClaimQuest}
         onClose={() => {
           setWardrobeOpen(false);
@@ -2951,12 +3299,24 @@ export default function App() {
         graphicsQuality={save.graphicsQuality ?? 'medium'}
         muted={save.muted}
         isFullscreen={isFullscreen}
+        storyTrackerEnabled={save.storyTrackerEnabled !== false}
+        uiTheme={save.uiTheme}
         onSetGraphicsQuality={handleSetGraphicsQuality}
         onToggleMute={toggleMute}
         onToggleFullscreen={handleToggleFullscreen}
+        onToggleStoryTracker={handleToggleStoryTracker}
+        onOpenThemes={() => setThemeModalOpen(true)}
         onOpenLanguage={() => setLangModalOpen(true)}
         onOpenHudEditor={() => setHudEditorOpen(true)}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <ThemePickerModal
+        open={themeModalOpen}
+        currentTheme={save.uiTheme}
+        lang={lang}
+        onSelectTheme={handleSelectTheme}
+        onClose={() => setThemeModalOpen(false)}
       />
 
       <CreditsModal

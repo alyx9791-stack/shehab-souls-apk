@@ -26,6 +26,9 @@ import {
   isHeadbuttOnlySkin,
   isKickGasSkin,
 } from './progression';
+import { GateClueInfo, getGateClue } from './gateGuidance';
+import { getSkinBonusMultipliers } from './skinTraits';
+import { getSwordTraits } from './swordTraits';
 import { drawCharacterHelm, drawHeldBlade, drawWorldChest } from './skinRenderer';
 import type {
   BossEventMessage,
@@ -81,8 +84,14 @@ import {
   WorldChestDef,
   WorldInteractPrompt,
 } from './types';
-import { getBossRoomId, getRoomById, getShrineById, getWorldCompletionPct, KEY_DISPLAY_NAMES } from './world';
+import { getBossRoomId, getRoomById, getShrineById, getWorldCompletionPct } from './world';
 import { getMenuStrings } from '../i18n/menuTranslations';
+import {
+  getKeyLabel,
+  getLeverLabelLocalized,
+  getLoreLocalized,
+  getShrineNameLocalized,
+} from '../i18n';
 
 interface DoorBiomePalette {
   stone: string;
@@ -504,6 +513,7 @@ interface EngineCallbacks {
   onWallBroken?: (wallId: string) => void;
   onShortcutOpened?: (shortcutId: string) => void;
   onDoorOpened?: (doorId: string) => void;
+  onLockedGateInteract?: (clue: GateClueInfo) => void;
   onCollectResource?: (kind: ResourceKey | 'ash_cache', amount: number, nodeId?: string) => void;
   onOpenShrine?: (shrineId: ShrineId, newlyLit: boolean) => void;
   onOpenLore?: (note: LoreNoteDef) => void;
@@ -1585,8 +1595,9 @@ export class SoulsEngine {
       }
     }
     if (this.player) {
-      const nextMaxHp = getPlayerMaxHp(save.stats) + getLevelBonusHp(save.level);
-      const nextMaxStam = getPlayerMaxStamina(save.stats) + getLevelBonusStamina(save.level);
+      const skinBonus = getSkinBonusMultipliers(save.equippedSkin);
+      const nextMaxHp = getPlayerMaxHp(save.stats) + getLevelBonusHp(save.level) + skinBonus.hpBonus;
+      const nextMaxStam = getPlayerMaxStamina(save.stats) + getLevelBonusStamina(save.level) + skinBonus.staminaBonus;
       const nextMaxFlasks = getPlayerMaxFlasks(save.stats, save.activePerks);
       if (nextMaxHp > this.player.maxHp) {
         this.player.hp += nextMaxHp - this.player.maxHp;
@@ -1603,6 +1614,11 @@ export class SoulsEngine {
   public setAdminCheats(opts: { godMode: boolean; oneHitKill: boolean }): void {
     this.adminGodMode = opts.godMode;
     this.adminOneHitKill = opts.oneHitKill;
+  }
+
+  public refillOneFlask(): void {
+    if (!this.player) return;
+    this.player.flasks = Math.min(this.player.maxFlasks, this.player.flasks + 1);
   }
 
   public healAndRestoreVitals(save?: SaveData): void {
@@ -1738,7 +1754,8 @@ export class SoulsEngine {
     const lvlDmg = getLevelBonusDamageMult(this.save.level);
     const nailDmg = getNailForgeDamageMult(this.save.nailLevel);
     const charmDmg = this.hasCharm('fragile_strength') ? 1.35 : 1;
-    return perkDmg * buffDmg * lvlDmg * nailDmg * charmDmg;
+    const skinDmg = getSkinBonusMultipliers(this.save.equippedSkin).damageMult;
+    return perkDmg * buffDmg * lvlDmg * nailDmg * charmDmg * skinDmg;
   }
 
   private getSpellPowerMult(): number {
@@ -2167,13 +2184,14 @@ export class SoulsEngine {
     }
 
     this.player.bufferedAction = action;
-    this.player.bufferTimer = 0.2;
+    this.player.bufferTimer = 0.26;
     this.tryConsumeBufferedAction();
   }
 
   private initPlayer(room: RoomDef): void {
-    const maxHp = getPlayerMaxHp(this.save.stats) + getLevelBonusHp(this.save.level);
-    const maxStamina = getPlayerMaxStamina(this.save.stats) + getLevelBonusStamina(this.save.level);
+    const skinBonus = getSkinBonusMultipliers(this.save.equippedSkin);
+    const maxHp = getPlayerMaxHp(this.save.stats) + getLevelBonusHp(this.save.level) + skinBonus.hpBonus;
+    const maxStamina = getPlayerMaxStamina(this.save.stats) + getLevelBonusStamina(this.save.level) + skinBonus.staminaBonus;
     const maxFlasks = getPlayerMaxFlasks(this.save.stats, this.save.activePerks);
     const startPx = room.shrineX !== undefined ? room.shrineX + 64 : 0;
     const cloakPts = Array.from({ length: 4 }, (_, i) => ({ x: startPx - i * 8, y: GROUND_Y - 34 + i * 7 }));
@@ -2528,8 +2546,9 @@ export class SoulsEngine {
   private setupEncounter(bossId: BossId): void {
     const def = getBossById(bossId);
     this.platforms = buildPlatforms(def.arenaTheme);
-    const maxHp = getPlayerMaxHp(this.save.stats) + getLevelBonusHp(this.save.level);
-    const maxStamina = getPlayerMaxStamina(this.save.stats) + getLevelBonusStamina(this.save.level);
+    const skinBonus = getSkinBonusMultipliers(this.save.equippedSkin);
+    const maxHp = getPlayerMaxHp(this.save.stats) + getLevelBonusHp(this.save.level) + skinBonus.hpBonus;
+    const maxStamina = getPlayerMaxStamina(this.save.stats) + getLevelBonusStamina(this.save.level) + skinBonus.staminaBonus;
     const maxFlasks = getPlayerMaxFlasks(this.save.stats);
 
     const startPx = -290;
@@ -3456,11 +3475,28 @@ export class SoulsEngine {
       this.knuckleCounterTimer = 0;
     }
 
-    this.spendStamina(counterJab ? 6 : isBoxer ? 9 : isAdem ? 10 : isAnwar ? 11 : 12);
+    const swordTraits = getSwordTraits(this.save.equippedSwordSkin);
+    const usesSword = !isBoxer && !isAdem && !isAnwar;
+    this.spendStamina(
+      counterJab
+        ? 6
+        : isBoxer
+          ? 9
+          : isAdem
+            ? 10
+            : isAnwar
+              ? 11
+              : swordTraits.staminaCost
+    );
     p.comboStep = p.comboResetTimer > 0 ? (Math.round(p.comboStep) % 3) + 1 : 1;
-    p.comboResetTimer = 0.84;
+    p.comboResetTimer = usesSword ? 0.92 : 0.84;
     p.state = 'attack';
     p.stateTimer = 0;
+    const baseSwordDur = this.hasSkill('quick_slash')
+      ? 0.28
+      : p.comboStep === 3
+        ? 0.4
+        : 0.34;
     p.stateDuration = counterJab
       ? 0.16
       : isBoxer
@@ -3469,7 +3505,7 @@ export class SoulsEngine {
           ? (this.hasSkill('quick_slash') ? 0.19 : 0.23)
           : isAnwar
             ? (this.hasSkill('quick_slash') ? 0.2 : 0.24)
-            : (this.hasSkill('quick_slash') ? 0.22 : 0.28);
+            : Number((baseSwordDur * swordTraits.swingTimeMult).toFixed(3));
     p.attackHitApplied = false;
     p.pogoApplied = false;
 
@@ -3515,10 +3551,14 @@ export class SoulsEngine {
       this.spawnDust(p.x - p.facingDir * 8, p.y - 6, 4, '#c7b8a3');
       soundEngine.playHeadbutt('quick');
     } else {
-      const stepInSpeed = p.slashDir === 'up' ? 60 : 190;
-      p.vx = p.facingDir * stepInSpeed;
-      p.squashX = p.slashDir === 'forward' ? 1.28 : 0.84;
-      p.squashY = p.slashDir === 'forward' ? 0.78 : 1.22;
+      // Heavier Souls-like sword anticipation pullback on start, committed step-in on strike frame
+      const sword = getSwordSkin(this.save.equippedSwordSkin);
+      p.vx = p.slashDir === 'up' ? p.facingDir * 32 : -p.facingDir * 42;
+      p.squashX = p.slashDir === 'forward' ? 0.86 : 0.9;
+      p.squashY = p.slashDir === 'forward' ? 1.16 : 1.1;
+      if (p.grounded) {
+        this.spawnDust(p.x - p.facingDir * 8, p.y - 2, 3, sword.sparkColor);
+      }
       soundEngine.playSwing(p.comboStep === 3);
     }
   }
@@ -3567,11 +3607,17 @@ export class SoulsEngine {
       return;
     }
 
-    this.spendStamina(isBoxer ? 22 : isAnwar ? 24 : 26);
+    const heavySwordTraits = getSwordTraits(this.save.equippedSwordSkin);
+    const heavyUsesSword = !isBoxer && !isAnwar;
+    this.spendStamina(isBoxer ? 22 : isAnwar ? 24 : heavySwordTraits.heavyStaminaCost);
     p.comboStep = 0;
     p.state = 'heavy';
     p.stateTimer = 0;
-    p.stateDuration = isBoxer ? 0.48 : isAnwar ? 0.62 : 0.48;
+    p.stateDuration = isBoxer
+      ? 0.48
+      : isAnwar
+        ? 0.62
+        : Number((0.58 * heavySwordTraits.swingTimeMult).toFixed(3));
     p.attackHitApplied = false;
     p.slashDir = 'forward';
     if (Math.abs(this.input.moveX) > 0.2) {
@@ -3594,10 +3640,14 @@ export class SoulsEngine {
       this.headGlint = 1;
       this.spawnSparks(p.x + p.facingDir * 14, p.y - p.h * 0.78, 12, '#ffbf5e', 40, 140, -30);
       soundEngine.playHeadbutt('windup');
-    } else {
-      p.vx = p.facingDir * 320;
-      p.squashX = 1.34;
-      p.squashY = 0.72;
+    } else if (heavyUsesSword) {
+      // Clear heavy anticipation coil before the committed arc cleave
+      const sword = getSwordSkin(this.save.equippedSwordSkin);
+      p.vx = -p.facingDir * 105;
+      p.squashX = 0.82;
+      p.squashY = 1.2;
+      this.spawnSparks(p.x - p.facingDir * 12, p.y - p.h * 0.62, 10, sword.sparkColor, 35, 115, -28);
+      if (p.grounded) this.spawnDust(p.x - p.facingDir * 10, p.y - 2, 5, '#c7b8a3');
       soundEngine.playSwing(true);
     }
   }
@@ -3877,7 +3927,9 @@ export class SoulsEngine {
     p.state = 'parry';
     p.stateTimer = 0;
     p.stateDuration = 0.36;
-    const windowBonus = (this.relic === 'wardens_iron' ? 0.09 : 0) + (isAnwar ? 0.05 : 0);
+    const skinParry = getSkinBonusMultipliers(this.save.equippedSkin).parryBonusSec;
+    const windowBonus =
+      (this.relic === 'wardens_iron' ? 0.09 : 0) + (isAnwar ? 0.05 : 0) + skinParry;
     const diff = getDifficultyConfig(this.save.difficulty);
     p.parryActiveTimer = (0.25 + windowBonus) * Math.min(1.3, diff.telegraphMult);
     if (this.bossActive && !this.boss.dead) {
@@ -4035,13 +4087,15 @@ export class SoulsEngine {
     this.tryConsumeJump();
 
     if (p.state === 'idle') {
-      const targetSpeed = p.crouching
+      const skinSpeed = getSkinBonusMultipliers(this.save.equippedSkin).speedMult;
+      const baseTarget = p.crouching
         ? CRAWL_SPEED
         : p.guarding
           ? RUN_SPEED * 0.45
           : p.isSprinting
             ? SPRINT_SPEED
             : RUN_SPEED;
+      const targetSpeed = baseTarget * skinSpeed;
       if (p.wallJumpLockTimer <= 0) {
         if (Math.abs(this.input.moveX) > 0.08) {
           const desiredVx = clamp(this.input.moveX, -1, 1) * targetSpeed;
@@ -4154,15 +4208,33 @@ export class SoulsEngine {
       } else if (Math.abs(this.input.moveX) > 0.1) {
         p.vx += (this.input.moveX * RUN_SPEED * 0.85 - p.vx) * Math.min(1, dt * 8);
       }
-      if (!p.attackHitApplied && p.stateTimer >= 0.055) {
+      const isSwordStyle = !this.isHeadbuttOnly() && !this.isKickGas() && !this.isBoxing();
+      const lightHitTime = isSwordStyle
+        ? getSwordTraits(this.save.equippedSwordSkin).lightWindupSec
+        : 0.055;
+      if (!p.attackHitApplied && p.stateTimer >= lightHitTime) {
         p.attackHitApplied = true;
+        if (isSwordStyle) {
+          p.vx = p.slashDir === 'up' ? p.facingDir * 55 : p.facingDir * 235;
+          p.squashX = p.slashDir === 'forward' ? 1.28 : 0.84;
+          p.squashY = p.slashDir === 'forward' ? 0.78 : 1.2;
+        }
         this.executePlayerSlash();
       }
+      // Allow crisp parry/dodge cancel during late recovery frames after hit lands
+      const cancelUnlock = isSwordStyle ? p.stateDuration * 0.62 : 0;
       if (p.stateTimer >= p.stateDuration) {
         p.state = 'idle';
         p.stateTimer = 0;
       }
-      this.tryConsumeBufferedAction();
+      if (
+        !isSwordStyle ||
+        p.stateTimer >= cancelUnlock ||
+        (p.attackHitApplied &&
+          (p.bufferedAction === 'roll' || p.bufferedAction === 'parry' || p.bufferedAction === 'slide'))
+      ) {
+        this.tryConsumeBufferedAction();
+      }
     } else if (p.state === 'heavy') {
       if (this.isHeadbuttOnly()) {
         // Anwar Abu Ras: Ramming Charge (windup -> high-speed skull-first dash that pierces weak guards!)
@@ -4394,35 +4466,67 @@ export class SoulsEngine {
         }
         this.tryConsumeBufferedAction();
       } else {
-        p.vx *= Math.pow(0.03, dt);
-        if (!p.attackHitApplied && p.stateTimer >= 0.18) {
+        const st = getSwordTraits(this.save.equippedSwordSkin);
+        const heavyHitTime = st.heavyWindupSec;
+        if (p.stateTimer < heavyHitTime) {
+          p.vx *= Math.pow(0.02, dt);
+        } else {
+          p.vx *= Math.pow(0.03, dt);
+        }
+        if (!p.attackHitApplied && p.stateTimer >= heavyHitTime) {
           p.attackHitApplied = true;
           const sword = getSwordSkin(this.save.equippedSwordSkin);
           const relicMult = this.relic === 'pyres_heart' ? 1.28 : 1;
           const artMult = this.hasSkill('nail_arts') ? 1.25 : 1;
-          const reachMult = this.getSlashReachMult();
-          const dmg = 148 * getPlayerAttackPower(this.save.stats) * relicMult * artMult;
-          const reach = Math.round(132 * reachMult);
+          const reachMult = this.getSlashReachMult() * st.reachMult;
+          const swordDmgMult = 1 + st.damagePct / 100;
+          const dmg = 152 * getPlayerAttackPower(this.save.stats) * relicMult * artMult * swordDmgMult;
+          const reach = Math.round(136 * reachMult);
           const hx = p.facingDir === 1 ? p.x - 10 : p.x + 10 - reach;
           const hy = p.y - p.h - 24;
+          // Committed heavy step-in lunge + arc trail
+          p.vx = p.facingDir * 355;
+          p.squashX = 1.38;
+          p.squashY = 0.7;
+          if (p.grounded) this.spawnDust(p.x - p.facingDir * 14, p.y - 3, 7, '#d1c1ab');
           this.slashes.push({
-            x: p.x + p.facingDir * 36,
+            x: p.x + p.facingDir * 38,
             y: p.y - p.h * 0.52,
             facingDir: p.facingDir,
             dir: 'heavy',
-            radius: Math.round(92 * reachMult),
-            life: 0.24,
-            maxLife: 0.24,
+            radius: Math.round(96 * reachMult),
+            life: 0.28,
+            maxLife: 0.28,
             color: sword.arcColor,
             coreColor: sword.coreColor,
           });
-          this.checkPlayerRectHitBoss(hx, hy, reach, p.h + 44, dmg, 40, true, false);
+          const hitHeavy = this.checkPlayerRectHitBoss(
+            hx,
+            hy,
+            reach,
+            p.h + 44,
+            dmg,
+            Math.round(st.poiseBreak * 1.75),
+            true,
+            false
+          );
+          if (hitHeavy) {
+            this.hitstopTimer = Math.max(this.hitstopTimer, st.heavyHitstopSec);
+            this.addShake(st.impactShake, 0.24, p.facingDir, 0);
+            this.spawnSparks(p.x + p.facingDir * 56, p.y - p.h * 0.52, 22, sword.sparkColor, 110, 320, 95);
+            this.spawnShockRing(p.x + p.facingDir * 56, p.y - p.h * 0.52, 92, sword.arcColor, 4.8, 0.24);
+          }
         }
         if (p.stateTimer >= p.stateDuration) {
           p.state = 'idle';
           p.stateTimer = 0;
         }
-        this.tryConsumeBufferedAction();
+        if (
+          p.stateTimer >= p.stateDuration * 0.72 ||
+          (p.attackHitApplied && (p.bufferedAction === 'roll' || p.bufferedAction === 'parry'))
+        ) {
+          this.tryConsumeBufferedAction();
+        }
       }
     } else if (p.state === 'slam') {
       if (this.headbuttIsDive) {
@@ -4677,9 +4781,15 @@ export class SoulsEngine {
           }
         }
       } else {
-        p.squashX = 1.24;
-        p.squashY = 0.78;
-        this.spawnDust(p.x, p.y, 6);
+        // Grounded landing recovery scaled by fall feel with dust puff
+        const hardLand = Math.abs(p.vy) > 640;
+        p.squashX = hardLand ? 1.32 : 1.22;
+        p.squashY = hardLand ? 0.72 : 0.8;
+        this.spawnDust(p.x, p.y - 2, hardLand ? 10 : 6, '#cbb9a2');
+        if (hardLand) {
+          this.addShake(3.2, 0.12, 0, 1);
+          p.vx *= 0.65;
+        }
         soundEngine.playLand();
       }
       if (p.jumpBufferTimer > 0) this.tryConsumeJump();
@@ -4919,41 +5029,51 @@ export class SoulsEngine {
     }
 
     const sword = getSwordSkin(this.save.equippedSwordSkin);
-    const reachMult = this.getSlashReachMult();
-    const dmg = (isCombo3 ? 94 : 64) * atkPow;
-    const postureDmg = isCombo3 ? 26 : 14;
+    const st = getSwordTraits(this.save.equippedSwordSkin);
+    const reachMult = this.getSlashReachMult() * st.reachMult;
+    const swordDmgMult = 1 + st.damagePct / 100;
+    const dmg = (isCombo3 ? 96 : 66) * atkPow * swordDmgMult;
+    const postureDmg = isCombo3 ? Math.round(st.poiseBreak * 1.45) : st.poiseBreak;
 
     if (p.slashDir === 'up') {
-      const boxW = Math.round(112 * reachMult);
-      const boxH = Math.round(96 * reachMult);
+      const boxW = Math.round(114 * reachMult);
+      const boxH = Math.round(98 * reachMult);
       this.slashes.push({
         x: p.x,
         y: p.y - p.h - 18,
         facingDir: p.facingDir,
         dir: 'up',
-        radius: Math.round(74 * reachMult),
-        life: 0.19,
-        maxLife: 0.19,
+        radius: Math.round(76 * reachMult),
+        life: 0.22,
+        maxLife: 0.22,
         color: sword.arcColor,
         coreColor: sword.coreColor,
       });
-      this.checkPlayerRectHitBoss(p.x - boxW * 0.5, p.y - p.h - boxH + 4, boxW, boxH, dmg, postureDmg, isCombo3, false);
+      const hitUp = this.checkPlayerRectHitBoss(p.x - boxW * 0.5, p.y - p.h - boxH + 4, boxW, boxH, dmg, postureDmg, isCombo3, false);
+      if (hitUp) {
+        this.hitstopTimer = Math.max(this.hitstopTimer, st.hitstopSec);
+        this.addShake(st.impactShake * 0.65, 0.14, 0, -1);
+        this.spawnSparks(p.x + p.facingDir * 8, p.y - p.h - 24, 14, sword.sparkColor, 85, 250, -50);
+      }
     } else if (p.slashDir === 'down') {
-      const boxW = Math.round(108 * reachMult);
-      const boxH = Math.round(92 * reachMult);
+      const boxW = Math.round(110 * reachMult);
+      const boxH = Math.round(94 * reachMult);
       this.slashes.push({
         x: p.x,
         y: p.y + 10,
         facingDir: p.facingDir,
         dir: 'down',
-        radius: Math.round(74 * reachMult),
-        life: 0.2,
-        maxLife: 0.2,
+        radius: Math.round(76 * reachMult),
+        life: 0.23,
+        maxLife: 0.23,
         color: sword.arcColor,
         coreColor: sword.coreColor,
       });
       const hitBoss = this.checkPlayerRectHitBoss(p.x - boxW * 0.5, p.y - 12, boxW, boxH, dmg, postureDmg, false, true);
-      if (!hitBoss) {
+      if (hitBoss) {
+        this.hitstopTimer = Math.max(this.hitstopTimer, st.hitstopSec);
+        this.spawnSparks(p.x, p.y + 8, 12, sword.sparkColor, 75, 210, 60);
+      } else {
         for (const h of this.hazards) {
           if (h.pogoable && h.warmup <= 0) {
             const hx = h.x - h.w * 0.5;
@@ -4966,21 +5086,27 @@ export class SoulsEngine {
         }
       }
     } else {
-      const reach = Math.round((isCombo3 ? 120 : 102) * reachMult);
+      const reach = Math.round((isCombo3 ? 124 : 106) * reachMult);
       const hx = p.facingDir === 1 ? p.x - 6 : p.x + 6 - reach;
       const hy = p.y - p.h - 10;
       this.slashes.push({
-        x: p.x + p.facingDir * 32,
+        x: p.x + p.facingDir * 34,
         y: p.y - p.h * 0.5,
         facingDir: p.facingDir,
         dir: 'forward',
-        radius: Math.round((isCombo3 ? 84 : 70) * reachMult),
-        life: 0.19,
-        maxLife: 0.19,
+        radius: Math.round((isCombo3 ? 88 : 72) * reachMult),
+        life: isCombo3 ? 0.24 : 0.21,
+        maxLife: isCombo3 ? 0.24 : 0.21,
         color: isCombo3 ? sword.sparkColor : sword.arcColor,
         coreColor: sword.coreColor,
       });
-      this.checkPlayerRectHitBoss(hx, hy, reach, p.h + 24, dmg, postureDmg, isCombo3, false);
+      const hitFwd = this.checkPlayerRectHitBoss(hx, hy, reach, p.h + 24, dmg, postureDmg, isCombo3, false);
+      if (hitFwd) {
+        this.hitstopTimer = Math.max(this.hitstopTimer, isCombo3 ? st.hitstopSec * 1.25 : st.hitstopSec);
+        this.addShake(isCombo3 ? st.impactShake * 0.9 : st.impactShake * 0.58, 0.16, p.facingDir, 0);
+        this.spawnSparks(p.x + p.facingDir * 46, p.y - p.h * 0.52, isCombo3 ? 18 : 11, sword.sparkColor, 95, 290, 75);
+        if (p.grounded) this.spawnDust(p.x - p.facingDir * 6, p.y - 2, 4, '#c7b8a3');
+      }
     }
   }
 
@@ -5074,12 +5200,13 @@ export class SoulsEngine {
       p.vy = Math.max(0, p.vy);
     }
 
+    const wasGrounded = p.grounded;
     p.grounded = false;
 
     // Arch roof grounded retention
     for (const arch of this.crawlArches) {
       if (p.vy >= 0 && p.x + halfW - 4 > arch.x && p.x - halfW + 4 < arch.x + arch.w) {
-        if (Math.abs(p.y - arch.topY) <= 2) {
+        if (Math.abs(p.y - arch.topY) <= (wasGrounded ? 10 : 2)) {
           p.y = arch.topY;
           p.vy = 0;
           p.grounded = true;
@@ -5088,11 +5215,14 @@ export class SoulsEngine {
       }
     }
 
-    // One-way platform landing
+    // One-way platform landing & clean standing retention
     if (!p.grounded && p.vy >= 0 && p.dropThroughTimer <= 0) {
       for (const plat of this.platforms) {
         if (p.x + halfW - 4 > plat.x && p.x - halfW + 4 < plat.x + plat.w) {
-          if (prevY <= plat.y + 8 && p.y >= plat.y) {
+          if (
+            (prevY <= plat.y + 8 && p.y >= plat.y) ||
+            (wasGrounded && p.state !== 'slam' && Math.abs(p.y - plat.y) <= 8)
+          ) {
             p.y = plat.y;
             p.vy = 0;
             p.grounded = true;
@@ -5102,18 +5232,34 @@ export class SoulsEngine {
       }
     }
 
-    // Solid sloped terrain / rolling floor landing with exact collision normal & slope angle
+    // Solid sloped terrain / rolling floor / staircase landing with seamless downward snap
     const floorSample = this.getGroundHeightAt(p.x);
-    if (p.y >= floorSample.y - (p.grounded && this.playerSlopeAngle !== 0 ? 10 : 0) && p.vy >= -30) {
-      if (p.y >= floorSample.y || (prevY <= this.getGroundHeightAt(prevX).y + 12 && p.grounded)) {
+    const prevFloorSample = this.getGroundHeightAt(prevX);
+    const canStickDown =
+      wasGrounded &&
+      p.vy >= 0 &&
+      p.state !== 'slam' &&
+      p.dropThroughTimer <= 0;
+    const onStairsOrSlope =
+      floorSample.kind !== 'flat' ||
+      prevFloorSample.kind !== 'flat' ||
+      this.playerSlopeAngle !== 0 ||
+      Math.abs(floorSample.slopeAngle) > 0.005;
+    const downSnapMargin = canStickDown ? (onStairsOrSlope ? 28 : 14) : 0;
+
+    if (!p.grounded && p.y >= floorSample.y - downSnapMargin && p.vy >= -30) {
+      if (p.y >= floorSample.y || canStickDown) {
         p.y = floorSample.y;
         p.vy = 0;
         p.grounded = true;
         this.playerSlopeAngle += (floorSample.slopeAngle - this.playerSlopeAngle) * 0.35;
+        if (floorSample.kind === 'steps' && Math.abs(p.vx) > 45 && Math.random() < dt * 11) {
+          this.spawnDust(p.x, p.y - 1, 1, '#cbb9a2');
+        }
       } else {
         this.playerSlopeAngle *= 0.82;
       }
-    } else if (p.y >= GROUND_Y) {
+    } else if (!p.grounded && p.y >= GROUND_Y) {
       p.y = GROUND_Y;
       p.vy = 0;
       p.grounded = true;
@@ -5124,14 +5270,21 @@ export class SoulsEngine {
     if (Math.abs(this.playerSlopeAngle) < 0.005) this.playerSlopeAngle = 0;
   }
 
-  private getGroundHeightAt(x: number): { y: number; nx: number; ny: number; slopeAngle: number } {
+  private getGroundHeightAt(x: number): {
+    y: number;
+    nx: number;
+    ny: number;
+    slopeAngle: number;
+    kind: 'flat' | 'ramp' | 'steps' | 'terrace';
+  } {
     if (!Number.isFinite(x) || this.roomSlopes.length === 0) {
-      return { y: GROUND_Y, nx: 0, ny: -1, slopeAngle: 0 };
+      return { y: GROUND_Y, nx: 0, ny: -1, slopeAngle: 0, kind: 'flat' };
     }
     let bestY = GROUND_Y;
     let bestAngle = 0;
     let bestNx = 0;
     let bestNy = -1;
+    let bestKind: 'flat' | 'ramp' | 'steps' | 'terrace' = 'flat';
     for (const s of this.roomSlopes) {
       const minX = Math.min(s.x1, s.x2);
       const maxX = Math.max(s.x1, s.x2);
@@ -5142,26 +5295,20 @@ export class SoulsEngine {
       const sx2 = s.x1 <= s.x2 ? s.x2 : s.x1;
       const sy2 = s.x1 <= s.x2 ? s.y2 : s.y1;
       const t = clamp((x - sx1) / span, 0, 1);
-      let sy = sy1 + (sy2 - sy1) * t;
-      let angle = Math.atan2(sy2 - sy1, span);
-      if (s.kind === 'steps') {
-        const steps = Math.max(3, Math.round(span / 48));
-        const st = Math.floor(t * steps) / steps;
-        const stNext = Math.min(1, (Math.floor(t * steps) + 1) / steps);
-        sy = sy1 + (sy2 - sy1) * (t < st + 0.08 ? st : t);
-        // keep smooth walkable rise so knights glide up stairs cleanly
-        sy = sy1 + (sy2 - sy1) * clamp((st + stNext) * 0.5, 0, 1) * 0.45 + (sy1 + (sy2 - sy1) * t) * 0.55;
-        angle = Math.atan2(sy2 - sy1, span) * 0.5;
-      }
+      // Continuous linear ramp across terraces, ramps, AND steps so step endpoints stay 100% flush with terraces/ground and never snag corners on descent
+      const sy = sy1 + (sy2 - sy1) * t;
+      const baseAngle = Math.atan2(sy2 - sy1, span);
+      const angle = s.kind === 'steps' ? baseAngle * 0.6 : baseAngle;
       if (sy < bestY) {
         bestY = sy;
         bestAngle = angle;
         const len = Math.hypot(span, sy2 - sy1) || 1;
         bestNx = (sy2 - sy1) / len;
         bestNy = -span / len;
+        bestKind = s.kind ?? 'ramp';
       }
     }
-    return { y: bestY, nx: bestNx, ny: bestNy, slopeAngle: bestAngle };
+    return { y: bestY, nx: bestNx, ny: bestNy, slopeAngle: bestAngle, kind: bestKind };
   }
 
   private getTrapState(trap: RoomTrapDef): {
@@ -6956,10 +7103,11 @@ export class SoulsEngine {
     const diff = getDifficultyConfig(this.save.difficulty);
     const ng = this.bossRushActive ? { hpMult: 1, damageMult: 1, rewardMult: 1 } : getNgPlusModifiers(this.save.ngPlusCycle);
     const ashPerk = this.save.activePerks.includes('ash_collector') ? 1.25 : 1;
+    const skinAsh = getSkinBonusMultipliers(this.save.equippedSkin).ashMult;
     const harvester = this.hasCharm('grim_harvester') ? 1.35 : 1;
     const firstClear = !this.save.defeatedBosses.includes(b.def.id);
     const baseReward = firstClear ? b.def.rewardEmbers : Math.round(b.def.rewardEmbers * 0.65);
-    this.lastRewardEmbers = Math.round(baseReward * diff.dropMult * ashPerk * harvester * ng.rewardMult);
+    this.lastRewardEmbers = Math.round(baseReward * diff.dropMult * ashPerk * skinAsh * harvester * ng.rewardMult);
     const prevBest = this.save.bestTimes[b.def.id];
     this.lastIsNewBest = prevBest === undefined || this.elapsedSec < prevBest;
     this.lastUnlockedRelic = firstClear && b.def.relicId ? b.def.relicId : null;
@@ -7015,7 +7163,7 @@ export class SoulsEngine {
 
       if (grantedKey) {
         this.pushNote('note_key_found', 'amber');
-        this.pushExternalToast('key', 1, KEY_DISPLAY_NAMES[grantedKey]);
+        this.pushExternalToast('key', 1, getKeyLabel(this.save.language ?? 'en', grantedKey));
       } else {
         this.pushExternalToast('ash', this.lastRewardEmbers);
       }
@@ -10872,14 +11020,24 @@ export class SoulsEngine {
       }
     }
 
+    const lang = this.save.language ?? 'en';
+    const isAr = lang === 'ar';
+
     if (room.shrineId && room.shrineX !== undefined) {
       if (Math.abs(p.x - room.shrineX) <= 78 && Math.abs(p.y - GROUND_Y) <= 70) {
         const lit = this.save.discoveredShrines.includes(room.shrineId);
+        const shrineObj = getShrineById(room.shrineId);
         this.interactPrompt = {
           kind: 'shrine',
           id: room.shrineId,
-          label: lit ? 'Ashen Shrine' : 'Kindle Shrine',
-          sublabel: getShrineById(room.shrineId).name,
+          label: lit
+            ? isAr
+              ? 'مزار الرماد'
+              : 'Ashen Shrine'
+            : isAr
+              ? 'إيقاد المزار'
+              : 'Kindle Shrine',
+          sublabel: getShrineNameLocalized(lang, room.shrineId, shrineObj.name),
         };
         return;
       }
@@ -10888,10 +11046,11 @@ export class SoulsEngine {
     for (const note of room.loreNotes) {
       if (note.hiddenBehindWallId && !this.save.brokenWalls.includes(note.hiddenBehindWallId)) continue;
       if (Math.abs(p.x - note.x) <= 64 && Math.abs(p.y - note.y) <= 65) {
+        const loc = getLoreLocalized(lang, note.id, note.title, note.text);
         this.interactPrompt = {
           kind: 'lore',
           id: note.id,
-          label: note.title,
+          label: loc.title,
         };
         return;
       }
@@ -10903,7 +11062,7 @@ export class SoulsEngine {
         this.interactPrompt = {
           kind: 'lever',
           id: lv.shortcutId,
-          label: lv.label || 'Open Shortcut',
+          label: getLeverLabelLocalized(lang, lv.label),
         };
         return;
       }
@@ -10913,11 +11072,23 @@ export class SoulsEngine {
       if (this.save.openedChests.includes(ch.id)) continue;
       if (ch.hiddenBehindWallId && !this.save.brokenWalls.includes(ch.hiddenBehindWallId)) continue;
       if (Math.abs(p.x - ch.x) <= 66 && Math.abs(p.y - ch.y) <= 65) {
+        const rarityLabel =
+          ch.rarity === 'epic'
+            ? isAr
+              ? 'ملحمي'
+              : 'EPIC'
+            : ch.rarity === 'rare'
+              ? isAr
+                ? 'نادر'
+                : 'RARE'
+              : isAr
+                ? 'شائع'
+                : 'COMMON';
         this.interactPrompt = {
           kind: 'chest',
           id: ch.id,
-          label: 'Open Chest',
-          sublabel: ch.rarity.toUpperCase(),
+          label: isAr ? 'فتح الصندوق' : 'Open Chest',
+          sublabel: rarityLabel,
         };
         return;
       }
@@ -10938,12 +11109,12 @@ export class SoulsEngine {
         this.interactPrompt = {
           kind: 'locked_gate',
           id: ex.requiresKey,
-          label: KEY_DISPLAY_NAMES[ex.requiresKey],
+          label: getKeyLabel(lang, ex.requiresKey),
         };
         return;
       }
       if (sealedByBoss) {
-        const menu = getMenuStrings(this.save.language ?? 'en');
+        const menu = getMenuStrings(lang);
         this.interactPrompt = {
           kind: 'locked_gate',
           id: ex.id,
@@ -11012,6 +11183,16 @@ export class SoulsEngine {
     } else if (prompt.kind === 'locked_gate') {
       soundEngine.playBlock();
       this.pushNote('note_locked', 'crimson');
+      const gateKey: KeyId | 'boss_seal' =
+        prompt.id === 'crypt_key' ||
+        prompt.id === 'rime_sigil' ||
+        prompt.id === 'foundry_key' ||
+        prompt.id === 'abyssal_seal' ||
+        prompt.id === 'crown_key'
+          ? prompt.id
+          : 'boss_seal';
+      const clue = getGateClue(gateKey, this.currentRoom.id);
+      this.callbacks.onLockedGateInteract?.(clue);
     }
   }
 

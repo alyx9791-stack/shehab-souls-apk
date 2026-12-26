@@ -1,17 +1,28 @@
+import { useState } from 'react';
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Award,
   Compass,
   Flame,
   Gamepad2,
   Key,
+  LogOut,
   Maximize2,
   Minimize2,
   Pause,
   Sparkles,
+  Target,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { getBossById } from '../game/bosses';
+import type { StoryPathGuidance, WaypointHint } from '../game/gateGuidance';
 import { BUFF_META } from '../game/progression';
+import { getTitleById, getTitleName } from '../game/titlesRewards';
 import {
   AshSpellId,
   BossBannerState,
@@ -30,9 +41,11 @@ import {
   getBuffLabel,
   getCharmText,
   getExpansionStrings,
+  getExtraStatusNote,
   getNpcText,
   getProgressionStrings,
   getResourceLabel,
+  getRoomNameByEnglish,
   getSpellText,
   getTierName,
   getUiStrings,
@@ -54,11 +67,17 @@ interface BossHudProps {
   onOpenMap: () => void;
   onPause: () => void;
   activeRoomCode?: string | null;
+  activeRoomRole?: 'host' | 'guest' | null;
   activeRoomConnected?: boolean;
   activeRoomPeerCount?: number;
   activeRoomMaxPeers?: number;
   onOpenRoom?: () => void;
+  onLeaveRoom?: () => void;
   onSkipBossIntro?: () => void;
+  equippedTitleId?: string;
+  waypointHint?: WaypointHint | null;
+  onClearWaypoint?: () => void;
+  storyGuidance?: StoryPathGuidance | null;
 }
 
 function formatTime(sec: number): string {
@@ -82,12 +101,20 @@ export function BossHud({
   onOpenMap,
   onPause,
   activeRoomCode,
+  activeRoomRole,
   activeRoomConnected,
   activeRoomPeerCount,
   activeRoomMaxPeers,
   onOpenRoom,
+  onLeaveRoom,
   onSkipBossIntro,
+  equippedTitleId,
+  waypointHint,
+  onClearWaypoint,
+  storyGuidance,
 }: BossHudProps) {
+  const [confirmLeaveRoom, setConfirmLeaveRoom] = useState(false);
+  const titleDef = getTitleById(equippedTitleId);
   const t = getUiStrings(lang);
   const w = getWorldStrings(lang);
   const v = getViewportStrings(lang);
@@ -96,6 +123,7 @@ export function BossHud({
   const m = getMenuStrings(lang);
   const boss = getBossById(hud.bossId);
   const bossLoc = getBossLocalized(lang, hud.bossId);
+  const localizedRoomName = getRoomNameByEnglish(lang, hud.roomName);
 
   const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
   const hpTrailPct = Math.max(hpPct, Math.min(100, (hud.hpTrail / hud.maxHp) * 100));
@@ -161,21 +189,15 @@ export function BossHud({
       case 'note_knuckle_parry':
         return p.noteKnuckleParry;
       case 'note_unblockable_dodged':
-        return 'PERFECT UNBLOCKABLE COUNTER';
       case 'note_finisher_executed':
-        return 'CINEMATIC FINISHER';
       case 'note_clean_kill':
-        return 'CLEAN KILL (+35% ASH)';
       case 'note_curse_bound':
-        return 'BLOOD COVENANT BOUND';
       case 'note_curse_cleansed':
-        return 'CURSE CLEANSED';
       case 'note_puzzle_solved':
-        return 'PUZZLE SOLVED (+750 ASH)';
       case 'note_new_record':
-        return 'NEW PERSONAL BEST TIME!';
+        return getExtraStatusNote(lang, key) ?? '';
       default:
-        return 'NOTATION';
+        return lang === 'ar' ? 'إشعار' : 'NOTICE';
     }
   };
 
@@ -273,6 +295,21 @@ export function BossHud({
                 </>
               )}
             </div>
+            {equippedTitleId && (
+              <div className="flex items-center">
+                <span
+                  className="inline-flex items-center gap-1 px-1.5 py-[1px] border text-[9px] leading-tight font-medium max-w-[170px] truncate opacity-90"
+                  style={{
+                    color: titleDef.textColor,
+                    borderColor: titleDef.borderColor,
+                    backgroundColor: `${titleDef.bgColor}d9`,
+                  }}
+                >
+                  <Award className="h-2.5 w-2.5 shrink-0" />
+                  <span className="truncate">{getTitleName(lang, equippedTitleId)}</span>
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Center Slot: Boss Bar when actively fighting a guardian, else minimal zone badge */}
@@ -343,7 +380,7 @@ export function BossHud({
             ) : (
               <div className="flex flex-col items-center justify-center text-center">
                 <div className="font-display text-[11px] sm:text-xs font-semibold tracking-wider text-[#efe8dc]/95 truncate max-w-full drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-                  {hud.roomName}
+                  {localizedRoomName}
                 </div>
                 <div className="font-mono-num text-[10px] leading-tight text-[#b8ae9f]/85 truncate max-w-full">
                   {getTierName(lang, hud.regionTier)} · {hud.completionPct}%
@@ -358,27 +395,56 @@ export function BossHud({
               {formatTime(hud.playTimeSec)}
             </span>
             {activeRoomCode && onOpenRoom && (
-              <button
-                type="button"
-                onClick={onOpenRoom}
-                aria-label={`${lang === 'ar' ? 'الغرفة' : 'Room'} ${activeRoomCode}`}
-                title={`${lang === 'ar' ? 'الغرفة' : 'Room'} ${activeRoomCode}`}
-                className="flex h-7 sm:h-8 px-1.5 sm:px-2 items-center gap-1 border border-[#c69a52]/65 bg-[#1b150e]/88 text-[#f5d29c] hover:border-[#e6b355] hover:text-white transition-colors font-mono-num text-[10px] sm:text-[11px] tracking-wider shrink-0"
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                    activeRoomConnected
-                      ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]'
-                      : 'bg-amber-400 animate-pulse'
-                  }`}
-                />
-                <span>{activeRoomCode}</span>
-                {activeRoomPeerCount !== undefined && (
-                  <span className="text-[#c8bfb0] text-[9px] sm:text-[10px]">
-                    {activeRoomPeerCount}/{activeRoomMaxPeers ?? 2}
-                  </span>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={onOpenRoom}
+                  aria-label={`${lang === 'ar' ? 'الغرفة' : 'Room'} ${activeRoomCode}`}
+                  title={`${lang === 'ar' ? 'الغرفة' : 'Room'} ${activeRoomCode}`}
+                  className="flex h-7 sm:h-8 px-1.5 sm:px-2 items-center gap-1 border border-[#c69a52]/65 bg-[#1b150e]/88 text-[#f5d29c] hover:border-[#e6b355] hover:text-white transition-colors font-mono-num text-[10px] sm:text-[11px] tracking-wider shrink-0"
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                      activeRoomConnected
+                        ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]'
+                        : 'bg-amber-400 animate-pulse'
+                    }`}
+                  />
+                  <span dir="ltr">{activeRoomCode}</span>
+                  {activeRoomPeerCount !== undefined && (
+                    <span dir="ltr" className="text-[#c8bfb0] text-[9px] sm:text-[10px]">
+                      {activeRoomPeerCount}/{activeRoomMaxPeers ?? 2}
+                    </span>
+                  )}
+                </button>
+                {onLeaveRoom && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmLeaveRoom((v) => !v)}
+                    aria-label={
+                      activeRoomRole === 'host'
+                        ? lang === 'ar'
+                          ? 'إغلاق الغرفة'
+                          : 'Close Room'
+                        : lang === 'ar'
+                          ? 'مغادرة الغرفة'
+                          : 'Leave Room'
+                    }
+                    title={
+                      activeRoomRole === 'host'
+                        ? lang === 'ar'
+                          ? 'إغلاق الغرفة'
+                          : 'Close Room'
+                        : lang === 'ar'
+                          ? 'مغادرة الغرفة'
+                          : 'Leave Room'
+                    }
+                    className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center border border-[#8a3c34]/70 bg-[#21100e]/90 text-[#f2bfb6] hover:bg-[#3a1915] hover:text-white transition-colors shrink-0"
+                  >
+                    <LogOut className="h-3 w-3" />
+                  </button>
                 )}
-              </button>
+              </div>
             )}
             <button
               type="button"
@@ -433,6 +499,40 @@ export function BossHud({
             </button>
           </div>
         </div>
+
+        {/* In-game Close/Leave Room Confirmation Pill */}
+        {confirmLeaveRoom && activeRoomCode && onLeaveRoom && (
+          <div className="pointer-events-auto flex justify-end px-3 pt-1">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 border border-[#b84237]/75 bg-[#1c0d0b]/95 shadow-lg text-[11px] text-[#f5d2cc]">
+              <span className="font-medium">
+                {activeRoomRole === 'host'
+                  ? lang === 'ar'
+                    ? 'إغلاق الغرفة؟'
+                    : 'Close room?'
+                  : lang === 'ar'
+                    ? 'مغادرة الغرفة؟'
+                    : 'Leave room?'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmLeaveRoom(false);
+                  onLeaveRoom();
+                }}
+                className="px-2.5 py-0.5 border border-[#d95f52] bg-[#7a231b] hover:bg-[#962c22] text-white font-semibold"
+              >
+                {lang === 'ar' ? 'تأكيد' : 'Confirm'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmLeaveRoom(false)}
+                className="px-2 py-0.5 border border-[#5a4e40] bg-[#1a1510] text-[#d4c5b2] hover:text-white"
+              >
+                {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Floating Status Note (Parry / Riposte / Secret / Shortcut / Shrine) */}
         {hud.statusNote && (
@@ -496,6 +596,90 @@ export function BossHud({
                                           hud.toast.kind === 'ash' ? t.ash : getResourceLabel(lang, hud.toast.kind)
                                         }`}
               </span>
+            </div>
+          </div>
+        )}
+
+        {/* Optional Toggleable Objective Waypoint Arrow Pill */}
+        {waypointHint && (
+          <div className="pointer-events-auto flex justify-center mt-1">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[#c69a52]/70 bg-[#14100b]/92 text-[10.5px] sm:text-xs text-[#f5dca8] shadow-md max-w-[92vw]">
+              <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[#2a1f12] border border-[#d99b4c]/70 text-[#f5c784] shrink-0">
+                {waypointHint.direction === 'left' ? (
+                  <ArrowLeft className="h-3 w-3" />
+                ) : waypointHint.direction === 'right' ? (
+                  <ArrowRight className="h-3 w-3" />
+                ) : waypointHint.direction === 'top' ? (
+                  <ArrowUp className="h-3 w-3" />
+                ) : waypointHint.direction === 'bottom' ? (
+                  <ArrowDown className="h-3 w-3" />
+                ) : (
+                  <Target className="h-3 w-3 text-emerald-400" />
+                )}
+              </span>
+              <span className="truncate font-medium">
+                {waypointHint.direction === 'here'
+                  ? lang === 'ar'
+                    ? `الهدف في هذه القاعة: ${waypointHint.label}`
+                    : `Target in this room: ${waypointHint.label}`
+                  : lang === 'ar'
+                    ? `اتجه ${
+                        waypointHint.direction === 'left'
+                          ? 'يساراً'
+                          : waypointHint.direction === 'right'
+                            ? 'يميناً'
+                            : waypointHint.direction === 'top'
+                              ? 'أعلى'
+                              : 'أسفل'
+                      } نحو ${waypointHint.label}`
+                    : `Go ${waypointHint.direction} → ${waypointHint.label}`}
+              </span>
+              {waypointHint.hops > 0 && (
+                <span dir="ltr" className="text-[9.5px] font-mono-num text-[#cbbda7] shrink-0">
+                  ({waypointHint.hops})
+                </span>
+              )}
+              {onClearWaypoint && (
+                <button
+                  type="button"
+                  onClick={onClearWaypoint}
+                  aria-label={lang === 'ar' ? 'إلغاء التتبع' : 'Stop Tracking'}
+                  className="ms-0.5 text-[#b8ae9f] hover:text-white shrink-0"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Story Path Tracker (non-blocking top banner when enabled & outside boss fight) */}
+        {storyGuidance && !hud.bossActive && !waypointHint && (
+          <div className="pointer-events-none flex justify-center mt-1 px-2">
+            <div className="inline-flex items-center gap-2 px-3 py-1 border border-[var(--theme-border)] bg-[#0f0c09]/84 backdrop-blur-sm text-[10.5px] sm:text-xs text-[#f5efe4] shadow-md max-w-[92vw]">
+              <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-[var(--theme-border-strong)] bg-black/50 text-[var(--theme-accent-bright)] shrink-0">
+                {storyGuidance.direction === 'left' ? (
+                  <ArrowLeft className="h-3 w-3" />
+                ) : storyGuidance.direction === 'right' ? (
+                  <ArrowRight className="h-3 w-3" />
+                ) : storyGuidance.direction === 'top' ? (
+                  <ArrowUp className="h-3 w-3" />
+                ) : storyGuidance.direction === 'bottom' ? (
+                  <ArrowDown className="h-3 w-3" />
+                ) : (
+                  <Compass className="h-3 w-3" />
+                )}
+              </span>
+              <span className="text-[var(--theme-accent-bright)] font-semibold shrink-0 hidden sm:inline">
+                {storyGuidance.chapter}
+              </span>
+              <span aria-hidden="true" className="text-[#786e62] hidden sm:inline">·</span>
+              <span className="truncate font-medium">{storyGuidance.objective}</span>
+              {storyGuidance.hops > 0 && (
+                <span dir="ltr" className="text-[9.5px] font-mono-num text-[#cbbda7] shrink-0">
+                  ({storyGuidance.hops})
+                </span>
+              )}
             </div>
           </div>
         )}

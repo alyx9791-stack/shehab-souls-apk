@@ -40,6 +40,14 @@ import {
   getTouchControlLabel,
   MenuStrings,
 } from './menuTranslations';
+import {
+  getExtraStatusNote,
+  getLeverLabelLocalized,
+  getLoreLocalized,
+  getRoomNameByEnglish,
+  getRoomNameLocalized,
+  getShrineNameLocalized,
+} from './worldLocaleData';
 
 export {
   getAbilityText,
@@ -49,7 +57,10 @@ export {
   getCharmText,
   getDifficultyText,
   getExpansionStrings,
+  getExtraStatusNote,
   getKeyLabel,
+  getLeverLabelLocalized,
+  getLoreLocalized,
   getMenuStrings,
   getNpcText,
   getOrientationLabel,
@@ -57,6 +68,9 @@ export {
   getProgressionStrings,
   getQuestTitle,
   getResourceLabel,
+  getRoomNameByEnglish,
+  getRoomNameLocalized,
+  getShrineNameLocalized,
   getSkillNodeText,
   getSpellText,
   getSwordSkinName,

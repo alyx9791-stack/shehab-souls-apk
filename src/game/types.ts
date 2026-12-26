@@ -406,6 +406,7 @@ export interface SaveData {
   xp: number;
   skinTokens: number;
   unlockedSkins: CharacterSkinId[];
+  purchasedPaidSkins?: CharacterSkinId[];
   equippedSkin: CharacterSkinId;
   unlockedSwordSkins: SwordSkinId[];
   equippedSwordSkin: SwordSkinId;
@@ -432,9 +433,38 @@ export interface SaveData {
   cleanKills?: Partial<Record<BossId, CleanKillRecord>>;
   puzzleProgress?: string[];
   graphicsQuality: GraphicsQualityId;
+  unlockedTitles?: string[];
+  equippedTitle?: string;
+  trackedObjective?: {
+    kind: 'key' | 'boss' | 'door';
+    targetRoomId: string;
+    labelAr: string;
+    labelEn: string;
+    gateKey?: KeyId | 'boss_seal';
+  } | null;
   touchHud?: TouchHudConfig;
   hudOpacity?: number;
   hudCompact?: boolean;
+  storyTrackerEnabled?: boolean;
+  uiTheme?: string;
+}
+
+export type SkinRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'mythic' | 'legendary';
+export type SkinTierRank = 'D' | 'C' | 'B' | 'A' | 'S';
+
+export interface SkinTraits {
+  rarity: SkinRarity;
+  tierRank: SkinTierRank;
+  /** Strictly ascending overall ranking score (1 = lowest/starter -> 16 = highest) */
+  powerScore: number;
+  hpBonus: number;
+  staminaBonus: number;
+  damagePct: number;
+  speedPct: number;
+  ashPct: number;
+  parryBonusMs: number;
+  perkAr: string;
+  perkEn: string;
 }
 
 export interface QuestProgress {
@@ -485,9 +515,11 @@ export interface CharacterSkinDef {
   unlockResource?: ResourceKey;
   unlockResourceAmount?: number;
   owner_only?: boolean;
+  isPaid?: boolean;
   noSword?: boolean;
   combatStyle?: 'sword' | 'headbutt' | 'kick_gas' | 'boxing';
   portraitUrl?: string;
+  traits?: SkinTraits;
 }
 
 export interface SwordSkinDef {
