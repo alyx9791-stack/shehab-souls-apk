@@ -35,6 +35,12 @@ import {
   getSpellText,
 } from './expansionTranslations';
 
+import {
+  getMenuStrings,
+  getTouchControlLabel,
+  MenuStrings,
+} from './menuTranslations';
+
 export {
   getAbilityText,
   getBranchLabel,
@@ -44,6 +50,7 @@ export {
   getDifficultyText,
   getExpansionStrings,
   getKeyLabel,
+  getMenuStrings,
   getNpcText,
   getOrientationLabel,
   getPerkText,
@@ -53,6 +60,7 @@ export {
   getSkillNodeText,
   getSpellText,
   getSwordSkinName,
+  getTouchControlLabel,
   getViewportStrings,
   getWorldStrings,
   SUPPORTED_LANGUAGES,
@@ -60,6 +68,7 @@ export {
 export type {
   ExpansionStrings,
   LanguageMeta,
+  MenuStrings,
   ProgressionStrings,
   UiStrings,
   ViewportStrings,

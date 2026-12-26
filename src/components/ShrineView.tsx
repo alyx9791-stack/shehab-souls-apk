@@ -12,11 +12,9 @@ import {
   MapPin,
   Maximize2,
   Minimize2,
-  RectangleHorizontal,
-  RectangleVertical,
-  RotateCw,
   Shield,
   Skull,
+  SlidersHorizontal,
   Sparkles,
   Swords,
 } from 'lucide-react';
@@ -39,7 +37,6 @@ import {
   getUpgradeRequirement,
   GraphicsQualityId,
   LanguageCode,
-  OrientationMode,
   PerkId,
   PERKS,
   QuestId,
@@ -67,7 +64,7 @@ import {
   getExpansionStrings,
   getKeyLabel,
   getLanguageMeta,
-  getOrientationLabel,
+  getMenuStrings,
   getPerkText,
   getProgressionStrings,
   getRelicText,
@@ -96,9 +93,7 @@ interface ShrineViewProps {
   save: SaveData;
   lang: LanguageCode;
   activeShrineId: ShrineId;
-  orientationMode: OrientationMode;
   isFullscreen: boolean;
-  onSetOrientation: (mode: OrientationMode) => void;
   onToggleFullscreen: () => void;
   onUpgradeStat: (stat: StatKey) => void;
   onEquipRelic: (relic: RelicId) => void;
@@ -117,6 +112,7 @@ interface ShrineViewProps {
   onOpenDifficulty: () => void;
   onOpenLanguage: () => void;
   onToggleTouch: () => void;
+  onOpenHudEditor: () => void;
   onResumeWorld: () => void;
   onBackTitle: () => void;
   onSetGraphicsQuality: (quality: GraphicsQualityId) => void;
@@ -134,9 +130,7 @@ export function ShrineView({
   save,
   lang,
   activeShrineId,
-  orientationMode,
   isFullscreen,
-  onSetOrientation,
   onToggleFullscreen,
   onUpgradeStat,
   onEquipRelic,
@@ -155,6 +149,7 @@ export function ShrineView({
   onOpenDifficulty,
   onOpenLanguage,
   onToggleTouch,
+  onOpenHudEditor,
   onResumeWorld,
   onBackTitle,
   onSetGraphicsQuality,
@@ -164,6 +159,7 @@ export function ShrineView({
   const v = getViewportStrings(lang);
   const p = getProgressionStrings(lang);
   const e = getExpansionStrings(lang);
+  const m = getMenuStrings(lang);
   const langMeta = getLanguageMeta(lang);
   const isRtl = langMeta.dir === 'rtl';
   const xpReq = getXpForLevel(save.level);
@@ -794,38 +790,17 @@ export function ShrineView({
               </span>
             </button>
 
-            <div className="p-4 border border-[#3a332b] bg-[#141210] flex flex-col gap-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-[#f3ece0]">{v.orientation}</span>
-                <span className="text-xs text-[#d99b4c]">{getOrientationLabel(lang, orientationMode)}</span>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(['auto', 'landscape', 'portrait'] as OrientationMode[]).map((mode) => {
-                  const active = orientationMode === mode;
-                  return (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => onSetOrientation(mode)}
-                      className={`min-h-[38px] px-2 text-xs border transition-colors flex items-center justify-center gap-1.5 ${
-                        active
-                          ? 'border-[#d99b4c] bg-[#2a1f14] text-[#f5d29c]'
-                          : 'border-[#332d26] bg-[#100e0c] text-[#b8ae9f] hover:border-[#6e604f]'
-                      }`}
-                    >
-                      {mode === 'landscape' ? (
-                        <RectangleHorizontal className="h-3.5 w-3.5 shrink-0" />
-                      ) : mode === 'portrait' ? (
-                        <RectangleVertical className="h-3.5 w-3.5 shrink-0" />
-                      ) : (
-                        <RotateCw className="h-3.5 w-3.5 shrink-0" />
-                      )}
-                      <span className="truncate">{getOrientationLabel(lang, mode)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={onOpenHudEditor}
+              className="p-4 text-start border border-[#3a332b] bg-[#141210] hover:border-[#d99b4c] flex items-center justify-between gap-3"
+            >
+              <span className="text-sm font-medium text-[#f3ece0] flex items-center gap-2">
+                <SlidersHorizontal className="h-4 w-4 text-[#f5c784]" />
+                {m.customizeHud}
+              </span>
+              <span className="text-xs text-[#c5b9a6]">{m.editLayout}</span>
+            </button>
 
             <div className="p-4 border border-[#3a332b] bg-[#141210] flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-2">

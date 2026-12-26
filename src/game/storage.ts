@@ -21,6 +21,9 @@ import {
   StatKey,
   STAT_META,
   SwordSkinId,
+  TouchButtonLayout,
+  TouchControlId,
+  TouchHudConfig,
   TraversalAbilityId,
 } from './types';
 import { ASH_SPELLS, CHARMS, MAX_CHARM_NOTCHES, MAX_NAIL_LEVEL, SKILL_NODES } from './expansions';
@@ -28,6 +31,74 @@ import { CHARACTER_SKINS, MAX_LEVEL, SWORD_QUESTS, SWORD_SKINS } from './progres
 
 const STORAGE_KEY = 'shehab_souls_save_v1';
 const LEGACY_STORAGE_KEY = 'cinderfall_save_v1';
+const TOUCH_HUD_PREF_KEY = 'shehab_souls_touch_hud_v1';
+
+export const TOUCH_CONTROL_IDS: TouchControlId[] = [
+  'joystick',
+  'sprint',
+  'slide',
+  'roll',
+  'jump',
+  'attack',
+  'heavy',
+  'parry',
+  'heal',
+  'spells',
+];
+
+export const DEFAULT_TOUCH_HUD: TouchHudConfig = {
+  joystick: { xPct: 12, yPct: 76, scale: 1, visible: true },
+  sprint: { xPct: 26, yPct: 80, scale: 0.94, visible: true },
+  slide: { xPct: 58, yPct: 85, scale: 0.94, visible: true },
+  roll: { xPct: 68, yPct: 84, scale: 0.98, visible: true },
+  jump: { xPct: 79, yPct: 85, scale: 1, visible: true },
+  attack: { xPct: 91, yPct: 82, scale: 1.04, visible: true },
+  heavy: { xPct: 91, yPct: 60, scale: 0.96, visible: true },
+  parry: { xPct: 80, yPct: 61, scale: 0.96, visible: true },
+  heal: { xPct: 69, yPct: 61, scale: 0.92, visible: true },
+  spells: { xPct: 82, yPct: 41, scale: 0.94, visible: true },
+};
+
+export function cloneDefaultTouchHud(): TouchHudConfig {
+  const out = {} as TouchHudConfig;
+  for (const id of TOUCH_CONTROL_IDS) {
+    out[id] = { ...DEFAULT_TOUCH_HUD[id] };
+  }
+  return out;
+}
+
+export function sanitizeTouchHud(raw: unknown): TouchHudConfig {
+  const defaults = cloneDefaultTouchHud();
+  if (!raw || typeof raw !== 'object') return defaults;
+  const obj = raw as Partial<Record<TouchControlId, Partial<TouchButtonLayout>>>;
+  for (const id of TOUCH_CONTROL_IDS) {
+    const item = obj[id];
+    if (!item || typeof item !== 'object') continue;
+    const minX = id === 'joystick' ? 8 : 6;
+    const maxX = id === 'joystick' ? 42 : 95;
+    const minY = 25; // Keep clear of top vitals, boss bar, and Online Room badge
+    const maxY = 92;
+    const xPct =
+      typeof item.xPct === 'number' && Number.isFinite(item.xPct)
+        ? Math.max(minX, Math.min(maxX, item.xPct))
+        : defaults[id].xPct;
+    const yPct =
+      typeof item.yPct === 'number' && Number.isFinite(item.yPct)
+        ? Math.max(minY, Math.min(maxY, item.yPct))
+        : defaults[id].yPct;
+    const scale =
+      typeof item.scale === 'number' && Number.isFinite(item.scale)
+        ? Math.max(0.7, Math.min(1.45, item.scale))
+        : defaults[id].scale;
+    const visible = typeof item.visible === 'boolean' ? item.visible : defaults[id].visible;
+    const opacity =
+      typeof item.opacity === 'number' && Number.isFinite(item.opacity)
+        ? Math.max(0.35, Math.min(1, item.opacity))
+        : undefined;
+    defaults[id] = opacity !== undefined ? { xPct, yPct, scale, visible, opacity } : { xPct, yPct, scale, visible };
+  }
+  return defaults;
+}
 
 const VALID_LANGUAGES: ReadonlySet<LanguageCode> = new Set([
   'en',
@@ -126,7 +197,7 @@ export const DEFAULT_SAVE: SaveData = {
   unlockedRelics: [],
   muted: false,
   showTouchControls: 'auto',
-  orientationMode: 'auto',
+  orientationMode: 'landscape',
   startedWorld: false,
   difficulty: 'penitent',
   startingDifficulty: 'penitent',
@@ -173,14 +244,18 @@ export const DEFAULT_SAVE: SaveData = {
   cleanKills: {},
   puzzleProgress: [],
   graphicsQuality: 'medium',
+  touchHud: cloneDefaultTouchHud(),
+  hudOpacity: 0.92,
+  hudCompact: false,
 };
 
 export function createFreshSave(
   difficulty: DifficultyId,
   language?: LanguageCode,
   muted = false,
-  orientationMode: OrientationMode = 'auto',
-  graphicsQuality: GraphicsQualityId = 'medium'
+  _orientationMode: OrientationMode = 'landscape',
+  graphicsQuality: GraphicsQualityId = 'medium',
+  touchHud?: TouchHudConfig
 ): SaveData {
   return {
     ...DEFAULT_SAVE,
@@ -235,8 +310,11 @@ export function createFreshSave(
     puzzleProgress: [],
     language,
     muted,
-    orientationMode,
+    orientationMode: 'landscape',
     graphicsQuality,
+    touchHud: touchHud ? sanitizeTouchHud(touchHud) : cloneDefaultTouchHud(),
+    hudOpacity: 0.92,
+    hudCompact: false,
   };
 }
 
@@ -350,10 +428,7 @@ export function sanitizeSaveData(parsedRaw: unknown): SaveData {
         ? parsed.showTouchControls
         : 'auto';
 
-    const orientationMode: OrientationMode =
-      parsed.orientationMode === 'landscape' || parsed.orientationMode === 'portrait'
-        ? parsed.orientationMode
-        : 'auto';
+    const orientationMode: OrientationMode = 'landscape';
 
     const graphicsQuality: GraphicsQualityId =
       parsed.graphicsQuality === 'low' || parsed.graphicsQuality === 'high' || parsed.graphicsQuality === 'medium'
@@ -630,12 +705,42 @@ export function sanitizeSaveData(parsedRaw: unknown): SaveData {
         ? Array.from(new Set(parsed.puzzleProgress.filter((p): p is string => typeof p === 'string')))
         : [],
       graphicsQuality,
+      touchHud: sanitizeTouchHud(parsed.touchHud),
+      hudOpacity:
+        typeof parsed.hudOpacity === 'number' && Number.isFinite(parsed.hudOpacity)
+          ? Math.max(0.35, Math.min(1, parsed.hudOpacity))
+          : 0.92,
+      hudCompact: Boolean(parsed.hudCompact),
     };
 }
 
 let pendingSaveData: SaveData | null = null;
 let persistTimerId: number | null = null;
 let flushListenersAttached = false;
+
+type CapPrefsWindow = Window & {
+  Capacitor?: {
+    Plugins?: {
+      Preferences?: {
+        get?: (opts: { key: string }) => Promise<{ value: string | null }>;
+        set?: (opts: { key: string; value: string }) => Promise<void>;
+      };
+    };
+  };
+};
+
+export async function hydrateTouchHudFromCapacitor(): Promise<TouchHudConfig | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const prefs = (window as CapPrefsWindow).Capacitor?.Plugins?.Preferences;
+    if (!prefs || typeof prefs.get !== 'function') return null;
+    const res = await prefs.get({ key: TOUCH_HUD_PREF_KEY });
+    if (!res?.value) return null;
+    return sanitizeTouchHud(JSON.parse(res.value));
+  } catch {
+    return null;
+  }
+}
 
 export function flushPendingSaveData(): void {
   if (persistTimerId !== null) {
@@ -647,6 +752,10 @@ export function flushPendingSaveData(): void {
   pendingSaveData = null;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(toWrite));
+    const prefs = (window as CapPrefsWindow).Capacitor?.Plugins?.Preferences;
+    if (prefs && typeof prefs.set === 'function' && toWrite.touchHud) {
+      void prefs.set({ key: TOUCH_HUD_PREF_KEY, value: JSON.stringify(toWrite.touchHud) }).catch(() => {});
+    }
   } catch {
     // Ignore storage quota or private-mode errors gracefully
   }

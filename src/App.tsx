@@ -5,14 +5,14 @@ import {
   Compass,
   Flame,
   Globe,
+  Info,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   Play,
-  RectangleHorizontal,
-  RectangleVertical,
-  RotateCcw,
-  RotateCw,
+  Settings,
   Shield,
+  Sliders,
   Sparkles,
   Swords,
   Volume2,
@@ -65,15 +65,17 @@ import {
   SWORD_QUESTS,
   SWORD_SKINS,
 } from './game/progression';
-import { createFreshSave, loadSaveData, persistSaveData } from './game/storage';
+import { cloneDefaultTouchHud, createFreshSave, hydrateTouchHudFromCapacitor, loadSaveData, persistSaveData } from './game/storage';
 import { RoomSnapshot, roomsService } from './services/rooms';
 import {
   getActualOrientation,
   isFullscreenActive,
   subscribeFullscreenChange,
   toggleFullscreen,
-  tryLockOrientation,
+  tryLockLandscape,
 } from './game/viewport';
+import { CodexModal, CreditsModal, TitleSettingsModal } from './components/CodexCreditsModals';
+import { HudEditorModal } from './components/HudEditorModal';
 import {
   BossId,
   BossTierId,
@@ -89,7 +91,6 @@ import {
   LanguageCode,
   LoreNoteDef,
   NpcId,
-  OrientationMode,
   PerkId,
   PERKS,
   QuestId,
@@ -111,13 +112,13 @@ import {
   getExpansionStrings,
   getKeyLabel,
   getLanguageMeta,
-  getOrientationLabel,
   getProgressionStrings,
   getTierName,
   getUiStrings,
   getViewportStrings,
   getWorldStrings,
 } from './i18n';
+import { getMenuStrings } from './i18n/menuTranslations';
 
 function formatTime(sec: number): string {
   const h = Math.floor(sec / 3600);
@@ -145,7 +146,8 @@ export default function App() {
   const v = getViewportStrings(lang);
   const p = getProgressionStrings(lang);
   const e = getExpansionStrings(lang);
-  const orientationMode: OrientationMode = save.orientationMode ?? 'auto';
+  const m = getMenuStrings(lang);
+
 
   const [screen, setScreen] = useState<GameScreen>('TITLE');
   const [activeShrineId, setActiveShrineId] = useState<ShrineId>(save.lastShrineId);
@@ -162,6 +164,12 @@ export default function App() {
   const [isTouchDevice, setIsTouchDevice] = useState<boolean>(false);
   const [langModalOpen, setLangModalOpen] = useState<boolean>(false);
   const [wardrobeOpen, setWardrobeOpen] = useState<boolean>(false);
+  const [wardrobeInitialMode, setWardrobeInitialMode] = useState<'skins' | 'swords' | 'quests'>('skins');
+  const [hudEditorOpen, setHudEditorOpen] = useState<boolean>(false);
+  const [codexOpen, setCodexOpen] = useState<boolean>(false);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [creditsOpen, setCreditsOpen] = useState<boolean>(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
   const [loadoutOpen, setLoadoutOpen] = useState<boolean>(false);
   const [bossRushModalOpen, setBossRushModalOpen] = useState<boolean>(false);
   const [ngPlusModalOpen, setNgPlusModalOpen] = useState<boolean>(false);
@@ -179,7 +187,7 @@ export default function App() {
     getActualOrientation()
   );
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isFullscreenActive());
-  const [rotateHintDismissed, setRotateHintDismissed] = useState<boolean>(false);
+
   const [viewportToast, setViewportToast] = useState<string | null>(null);
   const [adminState, setAdminState] = useState<OwnerAdminState>(() => loadOwnerAdminState());
   const [passcodeModalOpen, setPasscodeModalOpen] = useState<boolean>(false);
@@ -348,16 +356,21 @@ export default function App() {
     };
   }, []);
 
-  // Apply persisted orientation lock on mount / mode change where browser allows it
+  // Apply landscape lock and hydrate touch HUD preferences on mount
   useEffect(() => {
-    void tryLockOrientation(orientationMode);
+    void tryLockLandscape();
+    hydrateTouchHudFromCapacitor().then((th) => {
+      if (th) {
+        updateSave((prev) => ({ ...prev, touchHud: th }));
+      }
+    });
     const raf = requestAnimationFrame(() => engineRef.current?.resize());
     const timer = window.setTimeout(() => engineRef.current?.resize(), 180);
     return () => {
       cancelAnimationFrame(raf);
       window.clearTimeout(timer);
     };
-  }, [orientationMode, actualOrientation]);
+  }, [updateSave]);
 
   const touchActive =
     save.showTouchControls === 'always' || (save.showTouchControls === 'auto' && isTouchDevice);
@@ -452,8 +465,6 @@ export default function App() {
             ? prev
             : { ...prev, readLore: [...prev.readLore, note.id] }
         );
-        engineRef.current?.setPaused(true);
-        setScreen('LORE');
       },
       onGuiltReclaimed: (embers, xp) => {
         updateSave((prev) => {
@@ -717,7 +728,12 @@ export default function App() {
       bossRushModalOpen ||
       ngPlusModalOpen ||
       passcodeModalOpen ||
-      adminModalOpen
+      adminModalOpen ||
+      moreMenuOpen ||
+      hudEditorOpen ||
+      codexOpen ||
+      settingsOpen ||
+      creditsOpen
     ) {
       keysRef.current.clear();
       engineRef.current?.clearAllInputs();
@@ -733,6 +749,11 @@ export default function App() {
     ngPlusModalOpen,
     passcodeModalOpen,
     adminModalOpen,
+    moreMenuOpen,
+    hudEditorOpen,
+    codexOpen,
+    settingsOpen,
+    creditsOpen,
   ]);
 
   // Defensive React-side safety net: if HUD ever reports HP === 0 for >2.6s while still on FIGHTING, force DEFEAT modal
@@ -764,7 +785,13 @@ export default function App() {
       bossRushModalOpen ||
       ngPlusModalOpen ||
       passcodeModalOpen ||
-      adminModalOpen
+      adminModalOpen ||
+      moreMenuOpen ||
+      hudEditorOpen ||
+      codexOpen ||
+      settingsOpen ||
+      creditsOpen ||
+      onlineModalOpen
     )
       return;
 
@@ -782,6 +809,7 @@ export default function App() {
         guardHeld: k.has('KeyG') || k.has('ShiftRight'),
         jumpHeld: k.has('KeyW') || k.has('Space') || k.has('ArrowUp'),
         crawlHeld: k.has('KeyC') || k.has('ControlLeft') || k.has('ControlRight'),
+        sprintHeld: k.has('ShiftLeft'),
       });
     };
 
@@ -808,7 +836,7 @@ export default function App() {
 
       if (e.code === 'Space' || e.code === 'KeyW' || e.code === 'ArrowUp') {
         engineRef.current?.triggerAction('jump');
-      } else if (e.code === 'ShiftLeft' || e.code === 'KeyK') {
+      } else if (e.code === 'KeyK') {
         engineRef.current?.triggerAction('roll');
       } else if (e.code === 'KeyC' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
         engineRef.current?.triggerAction('slide');
@@ -846,6 +874,7 @@ export default function App() {
         guardHeld: false,
         jumpHeld: false,
         crawlHeld: false,
+        sprintHeld: false,
       });
     };
 
@@ -869,6 +898,12 @@ export default function App() {
     ngPlusModalOpen,
     passcodeModalOpen,
     adminModalOpen,
+    moreMenuOpen,
+    hudEditorOpen,
+    codexOpen,
+    settingsOpen,
+    creditsOpen,
+    onlineModalOpen,
     openMap,
   ]);
 
@@ -980,9 +1015,18 @@ export default function App() {
   const handleCloseLore = useCallback(() => {
     soundEngine.playUiTick();
     setActiveLore(null);
-    setScreen('FIGHTING');
-    engineRef.current?.setPaused(false);
-  }, []);
+    if (screen === 'LORE') {
+      setScreen('FIGHTING');
+      engineRef.current?.setPaused(false);
+    }
+  }, [screen]);
+
+  // Auto-dismiss non-blocking lore toast banner so it never lingers on screen
+  useEffect(() => {
+    if (!activeLore) return;
+    const id = window.setTimeout(() => setActiveLore(null), 7500);
+    return () => window.clearTimeout(id);
+  }, [activeLore]);
 
   const resumeFight = useCallback(() => {
     soundEngine.playUiTick();
@@ -1124,25 +1168,7 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setViewportToast(null), 4200);
   }, []);
 
-  const handleSetOrientation = useCallback(
-    async (mode: OrientationMode) => {
-      soundEngine.unlock();
-      soundEngine.playUiTick();
-      setRotateHintDismissed(false);
-      updateSave((prev) => ({ ...prev, orientationMode: mode }));
-      await tryLockOrientation(mode);
-      requestAnimationFrame(() => engineRef.current?.resize());
-      window.setTimeout(() => engineRef.current?.resize(), 200);
-    },
-    [updateSave]
-  );
 
-  const handleCycleOrientation = useCallback(() => {
-    const current = saveRef.current.orientationMode ?? 'auto';
-    const next: OrientationMode =
-      current === 'auto' ? 'landscape' : current === 'landscape' ? 'portrait' : 'auto';
-    void handleSetOrientation(next);
-  }, [handleSetOrientation]);
 
   const handleSetGraphicsQuality = useCallback(
     (quality: GraphicsQualityId) => {
@@ -2031,13 +2057,8 @@ export default function App() {
   const diffCfg = getDifficultyConfig(save.difficulty);
   const diffLoc = getDifficultyText(lang, save.difficulty);
   const hasExistingProgress = save.startedWorld || save.defeatedBosses.length > 0;
-  const orientationMismatch = orientationMode !== 'auto' && orientationMode !== actualOrientation;
-  const layoutMode: 'auto' | 'landscape-framed' | 'portrait-framed' =
-    orientationMode === 'landscape' && actualOrientation === 'portrait'
-      ? 'landscape-framed'
-      : orientationMode === 'portrait' && actualOrientation === 'landscape'
-        ? 'portrait-framed'
-        : 'auto';
+  const layoutMode: 'auto' | 'landscape-framed' =
+    actualOrientation === 'portrait' ? 'landscape-framed' : 'auto';
 
   return (
     <div ref={viewportRef} className="viewport-shell" data-layout={layoutMode}>
@@ -2070,11 +2091,14 @@ export default function App() {
 
       {/* TITLE SCREEN */}
       {screen === 'TITLE' && (
-        <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden">
+        <div
+          className="fixed inset-0 z-30 flex flex-col justify-between overflow-y-auto overflow-x-hidden"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
           <TitleCanvas graphicsQuality={save.graphicsQuality ?? 'medium'} />
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080706]/88 via-transparent to-[#080706]/62" />
+          <div className="pointer-events-none fixed inset-0 bg-gradient-to-t from-[#080706]/88 via-transparent to-[#080706]/62" />
 
-          <div className="relative pt-[max(20px,calc(env(safe-area-inset-top)+12px))] px-5 sm:px-8 flex items-center justify-between gap-3">
+          <div className="relative pt-[max(14px,calc(env(safe-area-inset-top)+8px))] px-5 sm:px-8 flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-2 text-[11px] sm:text-xs font-mono-num tracking-wide text-[#ded5c6]/90 min-w-0 truncate drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
               {hasExistingProgress ? (
                 <>
@@ -2098,25 +2122,6 @@ export default function App() {
               )}
             </div>
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleCycleOrientation}
-                aria-label={`${v.orientation}: ${getOrientationLabel(lang, orientationMode)}`}
-                title={`${v.orientation}: ${getOrientationLabel(lang, orientationMode)}`}
-                className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center transition-colors ${
-                  orientationMode !== 'auto'
-                    ? 'border border-[#d99b4c]/70 bg-[#231b12]/80 text-[#f5c784] backdrop-blur-md'
-                    : 'obsidian-btn-ghost'
-                }`}
-              >
-                {orientationMode === 'landscape' ? (
-                  <RectangleHorizontal className="h-4 w-4" />
-                ) : orientationMode === 'portrait' ? (
-                  <RectangleVertical className="h-4 w-4" />
-                ) : (
-                  <RotateCw className="h-4 w-4" />
-                )}
-              </button>
               <button
                 type="button"
                 onClick={handleToggleFullscreen}
@@ -2150,23 +2155,24 @@ export default function App() {
             </div>
           </div>
 
-          <div className="relative px-6 pb-safe pb-8 sm:pb-12 flex flex-col items-center text-center animate-panel-enter">
-            <h1 className="font-display text-5xl sm:text-7xl font-semibold tracking-[0.22em] text-[#f5efe4] drop-shadow-[0_8px_36px_rgba(0,0,0,0.95)]">
+          <div className="relative px-6 pt-3 pb-[max(20px,calc(env(safe-area-inset-bottom)+14px))] flex flex-col items-center text-center animate-panel-enter shrink-0">
+            <h1 className="font-display text-4xl sm:text-6xl font-semibold tracking-[0.2em] text-[#f5efe4] drop-shadow-[0_8px_36px_rgba(0,0,0,0.95)]">
               {t.gameTitle}
             </h1>
-            <div className="editorial-divider w-44 sm:w-64 my-3.5" />
+            <div className="editorial-divider w-44 sm:w-64 my-2.5" />
             <p className="max-w-md text-xs sm:text-sm text-[#d9d0c1]/90 leading-relaxed drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
               {t.tagline}
             </p>
 
-            <div className="mt-7 flex flex-col items-center gap-2.5 w-full max-w-md">
-              <div className="flex flex-col sm:flex-row items-center gap-3 w-full">
+            {/* Streamlined Core Actions (5 actions max on primary title screen) */}
+            <div className="mt-5 flex flex-col items-center gap-2.5 w-full max-w-lg">
+              <div className="flex items-center gap-2.5 w-full">
                 {hasExistingProgress ? (
                   <>
                     <button
                       type="button"
                       onClick={handleContinueWorld}
-                      className="w-full min-h-[52px] px-7 obsidian-btn-primary font-display text-sm sm:text-base font-semibold tracking-[0.14em] flex items-center justify-center gap-2.5 whitespace-nowrap"
+                      className="flex-1 min-h-[48px] px-6 obsidian-btn-primary font-display text-sm sm:text-base font-semibold tracking-[0.14em] flex items-center justify-center gap-2 whitespace-nowrap"
                     >
                       <Swords className="h-4 w-4 shrink-0" />
                       {w.continueWorld}
@@ -2174,7 +2180,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleNewGameClick}
-                      className="w-full sm:w-auto min-h-[52px] px-6 obsidian-btn-ghost text-sm font-medium whitespace-nowrap shrink-0"
+                      className="min-h-[48px] px-5 obsidian-btn-ghost text-sm font-medium whitespace-nowrap shrink-0"
                     >
                       {w.newGame}
                     </button>
@@ -2183,7 +2189,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleNewGameClick}
-                    className="w-full min-h-[52px] px-7 obsidian-btn-primary font-display text-sm sm:text-base font-semibold tracking-[0.14em] flex items-center justify-center gap-2.5 whitespace-nowrap"
+                    className="w-full min-h-[48px] px-6 obsidian-btn-primary font-display text-sm sm:text-base font-semibold tracking-[0.14em] flex items-center justify-center gap-2 whitespace-nowrap"
                   >
                     <Swords className="h-4 w-4 shrink-0" />
                     {w.newGame}
@@ -2191,35 +2197,15 @@ export default function App() {
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-center gap-2 w-full">
-                {hasExistingProgress && (
-                  <button
-                    type="button"
-                    onClick={() => setBossRushModalOpen(true)}
-                    className="flex-1 min-h-[42px] px-4 obsidian-btn-secondary text-xs sm:text-sm font-medium whitespace-nowrap flex items-center justify-center gap-1.5"
-                  >
-                    <Swords className="h-3.5 w-3.5 text-[#f5c784] shrink-0" />
-                    <span>{e.bossRushBtn}</span>
-                  </button>
-                )}
-                {hasExistingProgress && save.defeatedBosses.includes('cinderlord') && (
-                  <button
-                    type="button"
-                    onClick={() => setNgPlusModalOpen(true)}
-                    className="flex-1 min-h-[42px] px-4 obsidian-btn-secondary text-xs sm:text-sm font-medium whitespace-nowrap flex items-center justify-center gap-1.5 border-[#e89552]/65 text-[#f5d29c]"
-                  >
-                    <Flame className="h-3.5 w-3.5 text-[#f5b971] shrink-0" />
-                    <span>{formatStr(e.ngPlusBtn, { n: save.ngPlusCycle + 1 })}</span>
-                  </button>
-                )}
+              <div className="grid grid-cols-3 gap-2 w-full">
                 <button
                   type="button"
                   onClick={() => setOnlineModalOpen(true)}
-                  className="flex-1 min-h-[42px] px-4 obsidian-btn-secondary text-xs sm:text-sm font-medium whitespace-nowrap flex items-center justify-center gap-1.5"
+                  className="min-h-[42px] px-3 obsidian-btn-secondary text-xs sm:text-sm font-medium whitespace-nowrap flex items-center justify-center gap-1.5"
                 >
                   <Cloud className="h-3.5 w-3.5 text-[#d99b4c] shrink-0" />
-                  <span>
-                    {lang === 'ar' ? 'الأونلاين' : 'Online'}
+                  <span className="truncate">
+                    {m.onlineLabel}
                     {roomSnap.room ? ` · ${roomSnap.room.code}` : ''}
                   </span>
                   <span
@@ -2232,8 +2218,151 @@ export default function App() {
                     }`}
                   />
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setBossRushModalOpen(true)}
+                  className="min-h-[42px] px-3 obsidian-btn-secondary text-xs sm:text-sm font-medium whitespace-nowrap flex items-center justify-center gap-1.5"
+                >
+                  <Swords className="h-3.5 w-3.5 text-[#f5c784] shrink-0" />
+                  <span className="truncate">{e.bossRushBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiTick();
+                    setMoreMenuOpen(true);
+                  }}
+                  className="min-h-[42px] px-3 obsidian-btn-secondary text-xs sm:text-sm font-medium whitespace-nowrap flex items-center justify-center gap-1.5 border-[#d99b4c]/55 text-[#f5e1bd]"
+                >
+                  <MoreHorizontal className="h-4 w-4 text-[#f5c784] shrink-0" />
+                  <span className="truncate">{m.moreBtn}</span>
+                  {(readyQuestCount > 0 || save.skillPoints > 0) && (
+                    <span className="h-2 w-2 rounded-full bg-[#f5b971] shrink-0" />
+                  )}
+                </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MORE MENU DRAWER / MODAL (scrollable, landscape safe-area padded) */}
+      {moreMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 backdrop-blur-sm px-4 py-[max(14px,env(safe-area-inset-top))]"
+          onClick={() => setMoreMenuOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg obsidian-panel animate-panel-enter p-5 sm:p-6 flex flex-col gap-4 max-h-[86vh] overflow-y-auto"
+            style={{ WebkitOverflowScrolling: 'touch' }}
+            onClick={(ev) => ev.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <MoreHorizontal className="h-5 w-5 text-[#f5c784]" />
+                <h2 className="font-display text-lg sm:text-xl font-semibold tracking-[0.14em] text-[#f5efe4]">
+                  {m.moreTitle}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen(false)}
+                aria-label={t.close}
+                className="flex h-9 w-9 items-center justify-center obsidian-btn-ghost"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="editorial-divider" />
+
+            <div className="flex flex-col gap-2">
+              <p className="text-[11px] font-mono-num uppercase tracking-[0.14em] text-[#a89a85] text-start">
+                {m.customizeGroupLabel}
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setMoreMenuOpen(false); setWardrobeInitialMode('skins'); setWardrobeOpen(true); }}
+                  className="min-h-[44px] px-3.5 obsidian-btn-secondary text-xs sm:text-sm font-medium flex items-center justify-start gap-2.5"
+                >
+                  <Sparkles className="h-4 w-4 text-[#f5c784] shrink-0" />
+                  <span className="truncate">{m.customizeSkins}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setMoreMenuOpen(false); setWardrobeInitialMode('swords'); setWardrobeOpen(true); }}
+                  className="min-h-[44px] px-3.5 obsidian-btn-secondary text-xs sm:text-sm font-medium flex items-center justify-start gap-2.5"
+                >
+                  <Swords className="h-4 w-4 text-[#f5c784] shrink-0" />
+                  <span className="truncate">{m.customizeSwords}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setMoreMenuOpen(false); setLoadoutOpen(true); }}
+                  className="min-h-[44px] px-3.5 obsidian-btn-secondary text-xs sm:text-sm font-medium flex items-center justify-start gap-2.5"
+                >
+                  <Shield className="h-4 w-4 text-[#7ce2ff] shrink-0" />
+                  <span className="truncate">{m.relicsAndSkills}</span>
+                  {save.skillPoints > 0 && (
+                    <span className="ms-auto px-1.5 py-0.5 text-[10px] font-mono-num bg-[#d99b4c] text-[#140e08] font-bold leading-none">
+                      {save.skillPoints}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setMoreMenuOpen(false); setHudEditorOpen(true); }}
+                  className="min-h-[44px] px-3.5 obsidian-btn-secondary text-xs sm:text-sm font-medium flex items-center justify-start gap-2.5"
+                >
+                  <Sliders className="h-4 w-4 text-[#d99b4c] shrink-0" />
+                  <span className="truncate">{m.customizeHud}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <p className="text-[11px] font-mono-num uppercase tracking-[0.14em] text-[#a89a85] text-start">
+                {m.controlsGroupLabel}
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setMoreMenuOpen(false); setCodexOpen(true); }}
+                  className="min-h-[42px] px-3 obsidian-btn-ghost text-xs sm:text-sm flex items-center justify-start gap-2"
+                >
+                  <BookOpen className="h-4 w-4 text-[#e8c682] shrink-0" />
+                  <span className="truncate">{m.codexBestiary}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setMoreMenuOpen(false); setSettingsOpen(true); }}
+                  className="min-h-[42px] px-3 obsidian-btn-ghost text-xs sm:text-sm flex items-center justify-start gap-2"
+                >
+                  <Settings className="h-4 w-4 text-[#c6b9a5] shrink-0" />
+                  <span className="truncate">{t.settings}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setMoreMenuOpen(false); setCreditsOpen(true); }}
+                  className="min-h-[42px] px-3 obsidian-btn-ghost text-xs sm:text-sm flex items-center justify-start gap-2"
+                >
+                  <Info className="h-4 w-4 text-[#c6b9a5] shrink-0" />
+                  <span className="truncate">{m.creditsTitle}</span>
+                </button>
+              </div>
+            </div>
+
+            {hasExistingProgress && save.defeatedBosses.includes('cinderlord') && (
+              <button
+                type="button"
+                onClick={() => { setMoreMenuOpen(false); setNgPlusModalOpen(true); }}
+                className="min-h-[44px] w-full obsidian-btn-secondary text-sm font-medium flex items-center justify-center gap-2 border-[#e89552]/65 text-[#f5d29c]"
+              >
+                <Flame className="h-4 w-4 text-[#f5b971] shrink-0" />
+                <span>{formatStr(e.ngPlusBtn, { n: save.ngPlusCycle + 1 })}</span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -2245,9 +2374,7 @@ export default function App() {
             save={save}
             lang={lang}
             activeShrineId={activeShrineId}
-            orientationMode={orientationMode}
             isFullscreen={isFullscreen}
-            onSetOrientation={handleSetOrientation}
             onSetGraphicsQuality={handleSetGraphicsQuality}
             onToggleFullscreen={handleToggleFullscreen}
             onUpgradeStat={handleUpgradeStat}
@@ -2267,6 +2394,7 @@ export default function App() {
             onOpenDifficulty={() => setDiffModalMode('change')}
             onOpenLanguage={() => setLangModalOpen(true)}
             onToggleTouch={toggleTouchControls}
+            onOpenHudEditor={() => setHudEditorOpen(true)}
             onResumeWorld={handleResumeFromShrine}
             onBackTitle={handleQuitToTitle}
           />
@@ -2282,11 +2410,9 @@ export default function App() {
             embers={save.embers}
             muted={save.muted}
             touchActive={touchActive}
-            orientationMode={orientationMode}
             isFullscreen={isFullscreen}
             onToggleMute={toggleMute}
             onToggleTouch={toggleTouchControls}
-            onCycleOrientation={handleCycleOrientation}
             onToggleFullscreen={handleToggleFullscreen}
             onOpenMap={() => openMap('FIGHTING')}
             onPause={() => {
@@ -2300,6 +2426,7 @@ export default function App() {
             activeRoomPeerCount={roomSnap.room?.peerCount}
             activeRoomMaxPeers={roomSnap.room?.maxPeers}
             onOpenRoom={handleOpenRoomFromHud}
+            onSkipBossIntro={() => engineRef.current?.skipBossIntro()}
           />
           <TouchControls
             visible={
@@ -2315,7 +2442,12 @@ export default function App() {
               !ngPlusModalOpen &&
               !passcodeModalOpen &&
               !adminModalOpen &&
-              !onlineModalOpen
+              !onlineModalOpen &&
+              !moreMenuOpen &&
+              !hudEditorOpen &&
+              !codexOpen &&
+              !settingsOpen &&
+              !creditsOpen
             }
             lang={lang}
             flasks={hud.flasks}
@@ -2329,6 +2461,10 @@ export default function App() {
             unlockedSpells={hud.unlockedSpells}
             spellCooldowns={hud.spellCooldowns}
             interactPrompt={hud.interactPrompt}
+            touchHud={save.touchHud}
+            hudOpacity={save.hudOpacity ?? 0.92}
+            hudCompact={save.hudCompact ?? false}
+            isSprinting={hud.isSprinting}
             onMove={(x, y) => engineRef.current?.setInput({ moveX: x, moveY: y })}
             onAction={(a) => {
               if (a === 'jump') {
@@ -2338,6 +2474,7 @@ export default function App() {
             }}
             onGuardChange={(held) => engineRef.current?.setInput({ guardHeld: held })}
             onCrawlChange={(held) => engineRef.current?.setInput({ crawlHeld: held })}
+            onSprintChange={(held) => engineRef.current?.setInput({ sprintHeld: held })}
             onJumpRelease={() => engineRef.current?.setInput({ jumpHeld: false })}
             isHeadbuttOnly={hud.isHeadbuttOnly}
             isKickGas={hud.isKickGas}
@@ -2348,30 +2485,28 @@ export default function App() {
         </>
       )}
 
-      {/* LORE STELE OVERLAY */}
-      {screen === 'LORE' && activeLore && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 backdrop-blur-sm p-5">
-          <div className="w-full max-w-md obsidian-panel animate-panel-enter p-6 sm:p-7 flex flex-col gap-4 text-center">
-            <div className="flex flex-col items-center gap-2">
-              <BookOpen className="h-6 w-6 text-[#e8c682]" />
-              <h2 className="font-display text-lg sm:text-xl font-semibold tracking-[0.08em] text-[#f3ece0]">
+      {/* Non-Blocking Lore Stele Toast Card (top-edge, never blocks player/boss center) */}
+      {activeLore && (screen === 'FIGHTING' || screen === 'LORE') && (
+        <button
+          type="button"
+          onClick={handleCloseLore}
+          className="fixed top-[68px] sm:top-[76px] left-1/2 -translate-x-1/2 z-30 w-[min(92vw,420px)] text-start px-3.5 py-2 rounded border border-[#c99b56]/70 bg-[#14100c]/92 shadow-[0_8px_24px_rgba(0,0,0,0.72)] backdrop-blur-sm transition-opacity hover:border-[#f5c784]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <BookOpen className="h-3.5 w-3.5 text-[#e8c682] shrink-0" />
+              <span className="font-display text-xs font-semibold tracking-[0.08em] text-[#f5e3c1] truncate">
                 {activeLore.title}
-              </h2>
+              </span>
             </div>
-            <div className="editorial-divider" />
-            <p className="text-sm text-[#d9d0c1] leading-relaxed italic py-2">
-              {activeLore.text}
-            </p>
-            <div className="editorial-divider" />
-            <button
-              type="button"
-              onClick={handleCloseLore}
-              className="min-h-[44px] w-full obsidian-btn-primary font-display text-sm font-semibold tracking-[0.12em]"
-            >
-              {t.close}
-            </button>
+            <span className="text-[9px] font-mono-num text-[#a89c8a] shrink-0">
+              {getMenuStrings(lang).loreDismissHint}
+            </span>
           </div>
-        </div>
+          <p className="text-[11px] text-[#d9d0c1]/95 leading-snug italic mt-1 line-clamp-2">
+            {activeLore.text}
+          </p>
+        </button>
       )}
 
       {/* PAUSE OVERLAY */}
@@ -2468,35 +2603,13 @@ export default function App() {
                 <Shield className="h-4 w-4" style={{ color: diffCfg.badgeColor }} />
                 {w.difficulty}: {diffLoc.name}
               </button>
-              <div className="flex flex-col gap-1.5 border border-[#c69a52]/18 bg-[#0e0c0a]/70 p-2.5 text-start">
-                <span className="text-[11px] text-[#a89f91] px-0.5">{v.orientation}</span>
-                <div className="grid grid-cols-3 gap-1">
-                  {(['auto', 'landscape', 'portrait'] as OrientationMode[]).map((mode) => {
-                    const active = orientationMode === mode;
-                    return (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => handleSetOrientation(mode)}
-                        className={`min-h-[34px] px-1.5 text-[11px] border transition-colors flex items-center justify-center gap-1 ${
-                          active
-                            ? 'border-[#d99b4c]/85 bg-[#2a1f14] text-[#f5d29c]'
-                            : 'border-[#3f372e]/70 bg-[#110f0d] text-[#b8ae9f] hover:border-[#6e604f]'
-                        }`}
-                      >
-                        {mode === 'landscape' ? (
-                          <RectangleHorizontal className="h-3 w-3 shrink-0" />
-                        ) : mode === 'portrait' ? (
-                          <RectangleVertical className="h-3 w-3 shrink-0" />
-                        ) : (
-                          <RotateCw className="h-3 w-3 shrink-0" />
-                        )}
-                        <span className="truncate">{getOrientationLabel(lang, mode)}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <button
+                type="button"
+                onClick={() => setHudEditorOpen(true)}
+                className="min-h-[42px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2"
+              >
+                <span>{lang === 'ar' ? 'تخصيص الأزرار وواجهة اللمس' : 'Controls & HUD Layout'}</span>
+              </button>
               <div className="flex flex-col gap-1.5 border border-[#c69a52]/18 bg-[#0e0c0a]/70 p-2.5 text-start">
                 <div className="flex items-center justify-between gap-2 px-0.5">
                   <span className="text-[11px] text-[#a89f91]">{t.graphicsQuality}</span>
@@ -2784,6 +2897,7 @@ export default function App() {
       {/* Anytime Wardrobe & Quests Modal */}
       <WardrobeModal
         open={wardrobeOpen}
+        initialMode={wardrobeInitialMode}
         save={save}
         lang={lang}
         onUnlockSkin={handleUnlockSkin}
@@ -2798,6 +2912,10 @@ export default function App() {
             !diffModalMode &&
             !langModalOpen &&
             !loadoutOpen &&
+            !hudEditorOpen &&
+            !codexOpen &&
+            !settingsOpen &&
+            !creditsOpen &&
             !bossRushModalOpen &&
             !ngPlusModalOpen &&
             !passcodeModalOpen &&
@@ -2806,6 +2924,45 @@ export default function App() {
             engineRef.current?.setPaused(false);
           }
         }}
+      />
+
+      <HudEditorModal
+        isOpen={hudEditorOpen}
+        lang={lang}
+        initialHud={save.touchHud ?? cloneDefaultTouchHud()}
+        initialOpacity={save.hudOpacity ?? 0.92}
+        initialCompact={save.hudCompact ?? false}
+        onSave={(newHud, hudOpacity, hudCompact) =>
+          updateSave((prev) => ({ ...prev, touchHud: newHud, hudOpacity, hudCompact }))
+        }
+        onClose={() => setHudEditorOpen(false)}
+      />
+
+      <CodexModal
+        isOpen={codexOpen}
+        save={save}
+        lang={lang}
+        onClose={() => setCodexOpen(false)}
+      />
+
+      <TitleSettingsModal
+        isOpen={settingsOpen}
+        lang={lang}
+        graphicsQuality={save.graphicsQuality ?? 'medium'}
+        muted={save.muted}
+        isFullscreen={isFullscreen}
+        onSetGraphicsQuality={handleSetGraphicsQuality}
+        onToggleMute={toggleMute}
+        onToggleFullscreen={handleToggleFullscreen}
+        onOpenLanguage={() => setLangModalOpen(true)}
+        onOpenHudEditor={() => setHudEditorOpen(true)}
+        onClose={() => setSettingsOpen(false)}
+      />
+
+      <CreditsModal
+        isOpen={creditsOpen}
+        lang={lang}
+        onClose={() => setCreditsOpen(false)}
       />
 
       {/* Hidden Owner Passcode Modal */}
@@ -2840,25 +2997,7 @@ export default function App() {
         onClose={handleCloseAdminModal}
       />
 
-      {/* Dismissible Rotate Hint Banner when forced mode differs from physical rotation */}
-      {orientationMismatch && !rotateHintDismissed && screen === 'FIGHTING' && !mapOpenFrom && !diffModalMode && !langModalOpen && (
-        <div className="pointer-events-none absolute top-[96px] inset-x-3 z-30 flex justify-center">
-          <div className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 border border-[#b58742]/75 bg-[#14100c]/92 text-[11px] sm:text-xs text-[#f5dca8] shadow-xl max-w-sm">
-            <RotateCw className="h-3.5 w-3.5 text-[#f5c784] shrink-0" />
-            <span className="leading-snug">
-              {orientationMode === 'landscape' ? v.rotateToLandscape : v.rotateToPortrait}
-            </span>
-            <button
-              type="button"
-              onClick={() => setRotateHintDismissed(true)}
-              aria-label={v.dismissHint}
-              className="p-0.5 text-[#bfb3a0] hover:text-white shrink-0"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
+
 
       {/* Fullscreen blocked / viewport toast */}
       {viewportToast && (

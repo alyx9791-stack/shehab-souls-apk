@@ -6,9 +6,6 @@ import {
   Maximize2,
   Minimize2,
   Pause,
-  RectangleHorizontal,
-  RectangleVertical,
-  RotateCw,
   Sparkles,
   Volume2,
   VolumeX,
@@ -23,7 +20,6 @@ import {
   HudSnapshot,
   LanguageCode,
   NpcId,
-  OrientationMode,
   StatusNoteKey,
   TraversalAbilityId,
 } from '../game/types';
@@ -35,7 +31,6 @@ import {
   getCharmText,
   getExpansionStrings,
   getNpcText,
-  getOrientationLabel,
   getProgressionStrings,
   getResourceLabel,
   getSpellText,
@@ -44,6 +39,7 @@ import {
   getViewportStrings,
   getWorldStrings,
 } from '../i18n';
+import { getMenuStrings } from '../i18n/menuTranslations';
 
 interface BossHudProps {
   hud: HudSnapshot;
@@ -51,11 +47,9 @@ interface BossHudProps {
   embers: number;
   muted: boolean;
   touchActive: boolean;
-  orientationMode: OrientationMode;
   isFullscreen: boolean;
   onToggleMute: () => void;
   onToggleTouch: () => void;
-  onCycleOrientation: () => void;
   onToggleFullscreen: () => void;
   onOpenMap: () => void;
   onPause: () => void;
@@ -64,6 +58,7 @@ interface BossHudProps {
   activeRoomPeerCount?: number;
   activeRoomMaxPeers?: number;
   onOpenRoom?: () => void;
+  onSkipBossIntro?: () => void;
 }
 
 function formatTime(sec: number): string {
@@ -80,11 +75,9 @@ export function BossHud({
   embers,
   muted,
   touchActive,
-  orientationMode,
   isFullscreen,
   onToggleMute,
   onToggleTouch,
-  onCycleOrientation,
   onToggleFullscreen,
   onOpenMap,
   onPause,
@@ -93,12 +86,14 @@ export function BossHud({
   activeRoomPeerCount,
   activeRoomMaxPeers,
   onOpenRoom,
+  onSkipBossIntro,
 }: BossHudProps) {
   const t = getUiStrings(lang);
   const w = getWorldStrings(lang);
   const v = getViewportStrings(lang);
   const p = getProgressionStrings(lang);
   const e = getExpansionStrings(lang);
+  const m = getMenuStrings(lang);
   const boss = getBossById(hud.bossId);
   const bossLoc = getBossLocalized(lang, hud.bossId);
 
@@ -396,25 +391,6 @@ export function BossHud({
             </button>
             <button
               type="button"
-              onClick={onCycleOrientation}
-              aria-label={`${v.orientation}: ${getOrientationLabel(lang, orientationMode)}`}
-              title={`${v.orientation}: ${getOrientationLabel(lang, orientationMode)}`}
-              className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center border transition-colors ${
-                orientationMode !== 'auto'
-                  ? 'border-[#d99b4c]/70 bg-[#231c15]/80 text-[#f5c784]'
-                  : 'border-[#5c5247]/50 bg-[#12100e]/65 text-[#c8bfb0] hover:text-white'
-              }`}
-            >
-              {orientationMode === 'landscape' ? (
-                <RectangleHorizontal className="h-3.5 w-3.5" />
-              ) : orientationMode === 'portrait' ? (
-                <RectangleVertical className="h-3.5 w-3.5" />
-              ) : (
-                <RotateCw className="h-3.5 w-3.5" />
-              )}
-            </button>
-            <button
-              type="button"
               onClick={onToggleFullscreen}
               aria-label={isFullscreen ? v.exitFullscreen : v.fullscreen}
               title={isFullscreen ? v.exitFullscreen : v.fullscreen}
@@ -525,14 +501,14 @@ export function BossHud({
         )}
       </div>
 
-      {/* Center Iconic Souls Banner */}
-      {hud.bossBanner && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-4">
-          <div className="w-full max-w-2xl py-6 text-center bg-gradient-to-r from-transparent via-[#0a0908]/85 to-transparent border-y border-[#5c4f41]/40">
+      {/* Non-Blocking Top-Band Souls Banner (never obscures player or boss center) */}
+      {hud.bossBanner && hud.bossBanner.kind !== 'intro' && (
+        <div className="pointer-events-none fixed inset-x-0 top-[68px] sm:top-[76px] z-20 flex justify-center px-4">
+          <div className="w-full max-w-lg py-1.5 px-5 text-center bg-gradient-to-r from-transparent via-[#0c0a08]/88 to-transparent border-y border-[#5c4f41]/45">
             <p
-              className={`font-display text-2xl sm:text-4xl font-semibold animate-souls-banner px-2 ${
+              className={`font-display text-sm sm:text-lg font-semibold tracking-[0.14em] animate-souls-banner px-2 truncate ${
                 hud.bossBanner.tone === 'crimson'
-                  ? 'text-[#b53228]'
+                  ? 'text-[#d94a3f]'
                   : hud.bossBanner.tone === 'silver'
                     ? 'text-[#cbe5f2]'
                     : 'text-[#e8c682]'
@@ -544,27 +520,55 @@ export function BossHud({
         </div>
       )}
 
-      {/* Bottom: Desktop Interact Prompt + Control Hint */}
-      {!touchActive && (!hud.deathLifecycle || hud.deathLifecycle === 'alive') && hud.hp > 0 && (
-        <div className="hud-desktop-hint pb-3.5 px-5 flex flex-col items-center gap-1.5">
-          {hud.interactPrompt && (
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 border border-[#d99b4c]/75 bg-[#16110c]/90 text-xs text-[#f5e3c1] shadow-lg">
-              <span className="px-1.5 py-0.5 bg-[#2e2318] border border-[#b58742]/70 font-mono-num text-[10px] text-[#f5c784]">
-                E
-              </span>
-              <span className="font-medium">
-                {hud.interactPrompt.kind === 'npc'
-                  ? `${e.talkPrompt} · ${getNpcText(lang, hud.interactPrompt.id as NpcId).name}`
-                  : hud.interactPrompt.kind === 'door'
-                    ? w.openDoorPrompt
-                    : hud.interactPrompt.label}
-              </span>
-              {hud.interactPrompt.kind !== 'npc' && hud.interactPrompt.sublabel && (
-                <span className="text-[#bfb3a0] text-[11px]">· {hud.interactPrompt.sublabel}</span>
-              )}
+      {/* Cinematic Skippable Boss Intro Nameplate (lower-third, leaves boss silhouette unobstructed) */}
+      {hud.bossIntroActive && hud.bossActive && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-[18%] sm:bottom-[10%] z-30 flex flex-col items-center px-4 gap-2">
+          <div className="pointer-events-auto relative w-full max-w-md px-5 py-2.5 text-center bg-gradient-to-r from-transparent via-[#090706]/92 to-transparent border-y border-[#d99b4c]/55">
+            <p className="font-display text-base sm:text-2xl font-bold tracking-[0.14em] text-[#f5d29c] drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)] truncate">
+              {bossLoc.name}
+            </p>
+            <p className="text-[10px] sm:text-xs tracking-[0.18em] uppercase text-[#c7baa6] truncate mt-0.5">
+              {bossLoc.title}
+            </p>
+            <div className="mt-1.5 h-[2px] w-full bg-white/10 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-[#d99b4c] to-[#f7dc8d]"
+                style={{ width: `${Math.round(Math.max(0, Math.min(1, hud.bossIntroProgress ?? 0)) * 100)}%` }}
+              />
             </div>
-          )}
-          <p className="text-[11px] font-mono-num text-[#b8ae9f]/70 tracking-wide text-center drop-shadow">
+            {onSkipBossIntro && (
+              <button
+                type="button"
+                onClick={onSkipBossIntro}
+                className="mt-2 px-3.5 py-1 rounded-full border border-[#d99b4c]/70 bg-[#1e160e]/92 text-[10px] font-semibold tracking-[0.14em] text-[#f5d29c] hover:bg-[#332415] transition-colors"
+              >
+                {m.skipIntroBtn}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom: Left-Side Desktop Interact Prompt + Subtle Control Hint */}
+      {!touchActive && (!hud.deathLifecycle || hud.deathLifecycle === 'alive') && hud.hp > 0 && (
+        <div className="hud-desktop-hint pb-3 px-4 flex items-end justify-between gap-4">
+          <div className="flex items-center">
+            {hud.interactPrompt && (
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[#d99b4c]/80 bg-[#16110c]/92 text-xs text-[#f5e3c1] shadow-lg whitespace-nowrap">
+                <span className="px-1.5 py-0.5 rounded bg-[#2e2318] border border-[#b58742]/70 font-mono-num text-[10px] text-[#f5c784]">
+                  E
+                </span>
+                <span className="font-medium">
+                  {hud.interactPrompt.kind === 'npc'
+                    ? `${e.talkPrompt} · ${getNpcText(lang, hud.interactPrompt.id as NpcId).name}`
+                    : hud.interactPrompt.kind === 'door'
+                      ? m.enterDoorPrompt
+                      : hud.interactPrompt.label}
+                </span>
+              </div>
+            )}
+          </div>
+          <p className="text-[10px] sm:text-[11px] font-mono-num text-[#b8ae9f]/65 tracking-wide text-end drop-shadow truncate">
             {w.worldHint} · {p.crawlHint} · [1/2/3] {e.spellsTitle}
           </p>
         </div>

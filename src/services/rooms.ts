@@ -14,9 +14,21 @@ export type RoomMode = 'online' | 'local';
 export type RoomStatus = 'idle' | 'waiting' | 'connected';
 export type ConnectionState = 'online' | 'offline' | 'connecting' | 'reconnecting';
 export type RoomProvider = 'builtin' | 'rest' | 'supabase';
-export type PeerAction = 'idle' | 'run' | 'jump' | 'dash' | 'attack' | 'heal' | 'dead';
+export type PeerAction =
+  | 'idle'
+  | 'run'
+  | 'sprint'
+  | 'slide'
+  | 'crawl'
+  | 'door'
+  | 'jump'
+  | 'dash'
+  | 'attack'
+  | 'heal'
+  | 'dead';
 export type BossEventKind =
   | 'boss_spawn'
+  | 'boss_intro_skip'
   | 'boss_phase'
   | 'boss_attack'
   | 'boss_stagger'
@@ -87,6 +99,7 @@ export interface BossSyncState {
   bossId: string;
   active: boolean;
   dead: boolean;
+  introActive?: boolean;
   hp: number;
   maxHp: number;
   posture: number;

@@ -1,7 +1,5 @@
-import { OrientationMode } from './types';
-
 type ScreenOrientationWithLock = ScreenOrientation & {
-  lock?: (orientation: 'landscape' | 'portrait') => Promise<void>;
+  lock?: (orientation: 'landscape' | 'landscape-primary' | 'landscape-secondary' | 'portrait') => Promise<void>;
   unlock?: () => void;
 };
 
@@ -15,6 +13,16 @@ type WebkitElement = HTMLElement & {
   webkitRequestFullscreen?: () => Promise<void> | void;
 };
 
+type CapacitorWindow = Window & {
+  Capacitor?: {
+    Plugins?: {
+      ScreenOrientation?: {
+        lock?: (options: { orientation: string }) => Promise<void>;
+      };
+    };
+  };
+};
+
 export function getActualOrientation(): 'landscape' | 'portrait' {
   if (typeof window === 'undefined') return 'landscape';
   const vv = window.visualViewport;
@@ -23,27 +31,27 @@ export function getActualOrientation(): 'landscape' | 'portrait' {
   return w >= h ? 'landscape' : 'portrait';
 }
 
-export async function tryLockOrientation(
-  mode: OrientationMode
-): Promise<'locked' | 'unlocked' | 'unsupported'> {
-  if (typeof window === 'undefined' || !window.screen?.orientation) {
-    return 'unsupported';
-  }
-  const orientation = window.screen.orientation as ScreenOrientationWithLock;
+export async function tryLockLandscape(): Promise<'locked' | 'unsupported'> {
+  if (typeof window === 'undefined') return 'unsupported';
+
   try {
-    if (mode === 'auto') {
-      if (typeof orientation.unlock === 'function') {
-        orientation.unlock();
-        return 'unlocked';
-      }
-      return 'unsupported';
-    }
-    if (typeof orientation.lock === 'function') {
-      await orientation.lock(mode);
+    const capPlugin = (window as CapacitorWindow).Capacitor?.Plugins?.ScreenOrientation;
+    if (capPlugin && typeof capPlugin.lock === 'function') {
+      await capPlugin.lock({ orientation: 'landscape' });
       return 'locked';
     }
   } catch {
-    // Expected on iOS Safari, desktop browsers, or sandboxed iframes
+    // Fall through to Web Screen Orientation API
+  }
+
+  try {
+    const orientation = window.screen?.orientation as ScreenOrientationWithLock | undefined;
+    if (orientation && typeof orientation.lock === 'function') {
+      await orientation.lock('landscape');
+      return 'locked';
+    }
+  } catch {
+    // Expected on desktop browsers, iOS Safari, or sandboxed iframes
     return 'unsupported';
   }
   return 'unsupported';
@@ -90,10 +98,12 @@ export async function toggleFullscreen(
   try {
     if (typeof el.requestFullscreen === 'function') {
       await el.requestFullscreen();
+      void tryLockLandscape();
       return isFullscreenActive() ? 'entered' : 'blocked';
     }
     if (typeof el.webkitRequestFullscreen === 'function') {
       await el.webkitRequestFullscreen();
+      void tryLockLandscape();
       return 'entered';
     }
   } catch {

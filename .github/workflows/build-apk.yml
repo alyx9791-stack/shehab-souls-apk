@@ -24,10 +24,22 @@ jobs:
       - name: Setup Capacitor & Sync Android
         run: |
           npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
-          npx cap init "Shehab Souls" "com.shehab.souls" --web-dir=dist
+          [ -f capacitor.config.json ] || npx cap init "Shehab Souls" "com.shehab.souls" --web-dir=dist
           rm -f capacitor.config.ts
-          node -e "const fs = require('fs'); fs.writeFileSync('capacitor.config.json', JSON.stringify({ appId: 'com.shehab.souls', appName: 'Shehab Souls', webDir: 'dist' }, null, 2));"
           npx cap add android
+          node -e "
+            const fs = require('fs');
+            const manifestPath = 'android/app/src/main/AndroidManifest.xml';
+            if (fs.existsSync(manifestPath)) {
+              let xml = fs.readFileSync(manifestPath, 'utf8');
+              if (xml.includes('android:screenOrientation=')) {
+                xml = xml.replace(/android:screenOrientation=\"[^\"]*\"/g, 'android:screenOrientation=\"sensorLandscape\"');
+              } else {
+                xml = xml.replace(/(<activity[^>]*android:name=\"[^\"]*MainActivity\"[^>]*)/, '\$1\n            android:screenOrientation=\"sensorLandscape\"');
+              }
+              fs.writeFileSync(manifestPath, xml, 'utf8');
+            }
+          "
           npx cap sync android
       - name: Generate Android App Icons
         run: |

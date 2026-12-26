@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   Lock,
@@ -67,6 +67,10 @@ export function WardrobePanel({
   const p = getProgressionStrings(lang);
   const [mode, setMode] = useState<WardrobeMode>(initialMode);
   const [noSwordPulse, setNoSwordPulse] = useState(false);
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
 
   const isKickGas = isKickGasSkin(save.equippedSkin);
   const isBoxing = isBoxingSkin(save.equippedSkin);

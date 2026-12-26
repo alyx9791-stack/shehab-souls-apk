@@ -15,6 +15,28 @@ export type DifficultyId = 'pilgrim' | 'penitent' | 'zealot' | 'torment';
 
 export type OrientationMode = 'auto' | 'landscape' | 'portrait';
 
+export type TouchControlId =
+  | 'joystick'
+  | 'sprint'
+  | 'slide'
+  | 'roll'
+  | 'jump'
+  | 'attack'
+  | 'heavy'
+  | 'parry'
+  | 'heal'
+  | 'spells';
+
+export interface TouchButtonLayout {
+  xPct: number;
+  yPct: number;
+  scale: number;
+  visible: boolean;
+  opacity?: number;
+}
+
+export type TouchHudConfig = Record<TouchControlId, TouchButtonLayout>;
+
 export type GraphicsQualityId = 'low' | 'medium' | 'high';
 
 export type BuffKind = 'might' | 'haste' | 'ward';
@@ -410,6 +432,9 @@ export interface SaveData {
   cleanKills?: Partial<Record<BossId, CleanKillRecord>>;
   puzzleProgress?: string[];
   graphicsQuality: GraphicsQualityId;
+  touchHud?: TouchHudConfig;
+  hudOpacity?: number;
+  hudCompact?: boolean;
 }
 
 export interface QuestProgress {
@@ -616,6 +641,31 @@ export interface CrawlArchDef {
   style?: 'arch' | 'bridge' | 'rubble';
 }
 
+export interface TerrainSlopeDef {
+  id: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  kind?: 'ramp' | 'terrace' | 'steps';
+}
+
+export type TrapKind = 'spikes' | 'pendulum' | 'ember_vent' | 'pressure_plate';
+
+export interface RoomTrapDef {
+  id: string;
+  kind: TrapKind;
+  x: number;
+  y: number;
+  w?: number;
+  h?: number;
+  cycleSec?: number;
+  phaseOffset?: number;
+  length?: number;
+  swingAmp?: number;
+  damage?: number;
+}
+
 export interface RoomDef {
   id: string;
   regionTier: BossTierId;
@@ -628,6 +678,9 @@ export interface RoomDef {
   groundY: number;
   ceilY: number;
   platforms: WorldPlatformDef[];
+  slopes?: TerrainSlopeDef[];
+  hasTraps?: boolean;
+  traps?: RoomTrapDef[];
   exits: RoomExitDef[];
   enemies: RoomEnemyDef[];
   props: RoomPropDef[];
@@ -690,6 +743,7 @@ export interface PlayerInputState {
   guardHeld: boolean;
   jumpHeld: boolean;
   crawlHeld?: boolean;
+  sprintHeld?: boolean;
 }
 
 export type PlayerAction =
@@ -780,6 +834,9 @@ export interface HudSnapshot {
   bossParryWindow: boolean;
   bossBanner: BossBannerState | null;
   bossCanRiposte: boolean;
+  bossIntroActive?: boolean;
+  bossIntroProgress?: number;
+  bossIntroBossId?: BossId;
   elapsedSec: number;
   playerCombo: number;
   perfectDodges: number;
@@ -794,6 +851,9 @@ export interface HudSnapshot {
   interactPrompt: WorldInteractPrompt | null;
   toast: ResourceToast | null;
   guarding: boolean;
+  isSprinting?: boolean;
+  isCrawling?: boolean;
+  transitionActive?: boolean;
   lowStamina: boolean;
   isHealing: boolean;
   comboStep: number;
