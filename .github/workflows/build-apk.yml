@@ -2,120 +2,89 @@ name: Build Shehab Souls APK
 
 on:
   workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Optional release versionName override (e.g., 1.0.4)'
+        required: false
+        default: ''
+      version_code:
+        description: 'Optional positive integer versionCode override (> 1)'
+        required: false
+        default: ''
   push:
     branches: [ "main" ]
+    tags:
+      - 'v*'
+      - '[0-9]*.[0-9]*.[0-9]*'
+  release:
+    types: [ published ]
 
 jobs:
   build-android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '21'
+
+      - name: Resolve Android Release Version
+        run: |
+          RAW_TAG=""
+          if [ "${{ github.event_name }}" = "release" ]; then
+            RAW_TAG="${{ github.event.release.tag_name }}"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            RAW_TAG="${{ github.ref_name }}"
+          elif [ -n "${{ inputs.version_name }}" ]; then
+            RAW_TAG="${{ inputs.version_name }}"
+          else
+            RAW_TAG="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+          fi
+
+          VERSION_NAME="$(printf '%s' "$RAW_TAG" | sed -E 's|^refs/tags/||; s|^[vV]([0-9])|\1|')"
+          COMMIT_COUNT="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+          RUN_NUMBER="${{ github.run_number }}"
+
+          if [ -z "$VERSION_NAME" ]; then
+            VERSION_NAME="1.0.${COMMIT_COUNT}"
+          fi
+
+          INPUT_CODE="${{ inputs.version_code }}"
+          if [[ "$INPUT_CODE" =~ ^[0-9]+$ ]] && [ "$INPUT_CODE" -gt 1 ]; then
+            VERSION_CODE="$INPUT_CODE"
+          else
+            VERSION_CODE=$(( COMMIT_COUNT + RUN_NUMBER ))
+            if [ "$VERSION_CODE" -le 1 ]; then
+              VERSION_CODE=2
+            fi
+          fi
+
+          echo "ANDROID_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "ANDROID_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "Resolved Android version: versionCode=$VERSION_CODE, versionName=$VERSION_NAME"
+
       - name: Install & Build Web App
         run: |
           npm install --legacy-peer-deps
           npm run build
+
       - name: Setup Capacitor & Sync Android
         run: |
           npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
           [ -f capacitor.config.json ] || npx cap init "Shehab Souls" "com.shehab.souls" --web-dir=dist
           rm -f capacitor.config.ts
-          npx cap add android
-          node -e "
-            const fs = require('fs');
-            const path = require('path');
-
-            // 1. Force sensorLandscape in AndroidManifest.xml
-            const manifestPath = 'android/app/src/main/AndroidManifest.xml';
-            if (fs.existsSync(manifestPath)) {
-              let xml = fs.readFileSync(manifestPath, 'utf8');
-              if (xml.includes('android:screenOrientation=')) {
-                xml = xml.replace(/android:screenOrientation=\"[^\"]*\"/g, 'android:screenOrientation=\"sensorLandscape\"');
-              } else {
-                xml = xml.replace(/(<activity[^>]*android:name=\"[^\"]*MainActivity\"[^>]*)/, '\$1\n            android:screenOrientation=\"sensorLandscape\"');
-              }
-              fs.writeFileSync(manifestPath, xml, 'utf8');
-            }
-
-            // 2. Patch styles.xml for true fullscreen + notch cutout edge-to-edge
-            const stylesPath = 'android/app/src/main/res/values/styles.xml';
-            if (fs.existsSync(stylesPath)) {
-              let sxml = fs.readFileSync(stylesPath, 'utf8');
-              if (!sxml.includes('android:windowFullscreen')) {
-                sxml = sxml.replace(
-                  /(<style name=\"AppTheme\.NoActionBar\"[^>]*>)/,
-                  '\$1\n        <item name=\"android:windowFullscreen\">true</item>\n        <item name=\"android:windowContentOverlay\">@null</item>\n        <item name=\"android:windowLayoutInDisplayCutoutMode\">shortEdges</item>'
-                );
-                fs.writeFileSync(stylesPath, sxml, 'utf8');
-              }
-            }
-
-            // 3. Patch MainActivity.java for sticky immersive fullscreen (hides status, battery & nav bars)
-            const mainActPath = path.join('android', 'app', 'src', 'main', 'java', 'com', 'shehab', 'souls', 'MainActivity.java');
-            if (fs.existsSync(mainActPath)) {
-              const immersiveMain = [
-                'package com.shehab.souls;',
-                '',
-                'import android.os.Build;',
-                'import android.os.Bundle;',
-                'import android.view.View;',
-                'import android.view.WindowManager;',
-                'import androidx.core.view.WindowCompat;',
-                'import androidx.core.view.WindowInsetsCompat;',
-                'import androidx.core.view.WindowInsetsControllerCompat;',
-                'import com.getcapacitor.BridgeActivity;',
-                '',
-                'public class MainActivity extends BridgeActivity {',
-                '    @Override',
-                '    protected void onCreate(Bundle savedInstanceState) {',
-                '        super.onCreate(savedInstanceState);',
-                '        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {',
-                '            getWindow().getAttributes().layoutInDisplayCutoutMode =',
-                '                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;',
-                '        }',
-                '        applyImmersiveFullscreen();',
-                '    }',
-                '',
-                '    @Override',
-                '    public void onWindowFocusChanged(boolean hasFocus) {',
-                '        super.onWindowFocusChanged(hasFocus);',
-                '        if (hasFocus) {',
-                '            applyImmersiveFullscreen();',
-                '        }',
-                '    }',
-                '',
-                '    private void applyImmersiveFullscreen() {',
-                '        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);',
-                '        WindowInsetsControllerCompat controller =',
-                '            WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());',
-                '        if (controller != null) {',
-                '            controller.hide(WindowInsetsCompat.Type.systemBars());',
-                '            controller.setSystemBarsBehavior(',
-                '                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE',
-                '            );',
-                '        }',
-                '        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);',
-                '        getWindow().getDecorView().setSystemUiVisibility(',
-                '            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY',
-                '                | View.SYSTEM_UI_FLAG_FULLSCREEN',
-                '                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION',
-                '                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN',
-                '                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION',
-                '                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE',
-                '        );',
-                '    }',
-                '}',
-              ].join('\n');
-              fs.writeFileSync(mainActPath, immersiveMain, 'utf8');
-            }
-          "
+          [ -d android ] || npx cap add android
+          node scripts/sync-android-config.mjs
           npx cap sync android
+
       - name: Generate Android App Icons
         run: |
           python3 -m pip install -q pillow
@@ -178,11 +147,27 @@ jobs:
               for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
                   resized.save(os.path.join(out_dir, name))
           EOF
+
       - name: Build Debug APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug -PversionCode="${{ env.ANDROID_VERSION_CODE }}" -PversionName="${{ env.ANDROID_VERSION_NAME }}"
+
+      - name: Verify APK Version Metadata
+        run: |
+          APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
+          AAPT2="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$AAPT2" ] && [ -f "$APK_PATH" ]; then
+            BADGING="$("$AAPT2" dump badging "$APK_PATH")"
+            echo "$BADGING" | grep -E "package:|application-label" || true
+            if echo "$BADGING" | grep -q "versionCode='1'"; then
+              echo "Error: APK versionCode must not be 1."
+              exit 1
+            fi
+          fi
+          grep -nE "versionCode|versionName" android/app/build.gradle* || true
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
