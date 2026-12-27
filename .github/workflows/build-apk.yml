@@ -38,6 +38,7 @@ jobs:
 
       - name: Resolve Android Release Version
         run: |
+          PKG_VER="$(node -e "try{const v=require('./package.json').version;if(v&&v!=='0.0.0')process.stdout.write(v)}catch{}" 2>/dev/null || true)"
           RAW_TAG=""
           if [ "${{ github.event_name }}" = "release" ]; then
             RAW_TAG="${{ github.event.release.tag_name }}"
@@ -46,7 +47,8 @@ jobs:
           elif [ -n "${{ inputs.version_name }}" ]; then
             RAW_TAG="${{ inputs.version_name }}"
           else
-            RAW_TAG="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+            # Always prefer package.json version (e.g. 1.0.4) instead of stale git tags (e.g. v1.0.3)
+            RAW_TAG="${PKG_VER:-$(git describe --tags --abbrev=0 2>/dev/null || true)}"
           fi
 
           VERSION_NAME="$(printf '%s' "$RAW_TAG" | sed -E 's|^refs/tags/||; s|^[vV]([0-9])|\1|')"
@@ -54,7 +56,6 @@ jobs:
           RUN_NUMBER="${{ github.run_number }}"
 
           if [ -z "$VERSION_NAME" ]; then
-            PKG_VER="$(node -e "try{const v=require('./package.json').version;if(v&&v!=='0.0.0')process.stdout.write(v)}catch{}" 2>/dev/null || true)"
             VERSION_NAME="${PKG_VER:-1.0.${COMMIT_COUNT}}"
           fi
 
@@ -63,8 +64,8 @@ jobs:
             VERSION_CODE="$INPUT_CODE"
           else
             VERSION_CODE=$(( COMMIT_COUNT + RUN_NUMBER ))
-            if [ "$VERSION_CODE" -lt 4 ]; then
-              VERSION_CODE=4
+            if [ "$VERSION_CODE" -lt 5 ]; then
+              VERSION_CODE=5
             fi
           fi
 
@@ -76,6 +77,46 @@ jobs:
         run: |
           npm install --legacy-peer-deps
           npm run build
+
+      - name: Restore Persistent Debug Signing Keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: shehab-souls-debug-keystore-v1
+
+      - name: Ensure Consistent Signing Keystore
+        env:
+          SECRET_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$SECRET_KEYSTORE_B64" ]; then
+            mkdir -p "$RUNNER_TEMP/signing"
+            printf '%s' "$SECRET_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/signing/shehab-souls.keystore"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/signing/shehab-souls.keystore" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=${SECRET_STORE_PASS}" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=${SECRET_KEY_ALIAS}" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=${SECRET_KEY_PASS}" >> "$GITHUB_ENV"
+            echo "Using repository secret ANDROID_KEYSTORE_BASE64 for consistent APK updates."
+          else
+            mkdir -p "$HOME/.android"
+            if [ ! -f "$HOME/.android/debug.keystore" ]; then
+              keytool -genkeypair -v \
+                -keystore "$HOME/.android/debug.keystore" \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Shehab Souls Debug,O=ShehabSouls,C=US"
+              echo "Generated initial persistent debug keystore (cached for future runs)."
+            else
+              echo "Reusing cached debug keystore for consistent in-place updates."
+            fi
+            echo "ANDROID_KEYSTORE_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
+          fi
 
       - name: Setup Capacitor & Sync Android
         run: |
@@ -161,19 +202,24 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug -PversionCode="${{ env.ANDROID_VERSION_CODE }}" -PversionName="${{ env.ANDROID_VERSION_NAME }}"
 
-      - name: Verify APK Version Metadata
+      - name: Verify APK Version & Signing Metadata
         run: |
           APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
-          AAPT2="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)"
-          if [ -n "$AAPT2" ] && [ -f "$APK_PATH" ]; then
-            BADGING="$("$AAPT2" dump badging "$APK_PATH")"
+          BUILD_TOOLS="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -maxdepth 1 -mindepth 1 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$BUILD_TOOLS" ] && [ -f "$APK_PATH" ]; then
+            BADGING="$("$BUILD_TOOLS/aapt2" dump badging "$APK_PATH")"
             echo "$BADGING" | grep -E "package:|application-label" || true
             if echo "$BADGING" | grep -q "versionCode='1'"; then
               echo "Error: APK versionCode must not be 1."
               exit 1
             fi
+            if ! echo "$BADGING" | grep -q "versionName='${{ env.ANDROID_VERSION_NAME }}'"; then
+              echo "Error: APK versionName mismatch (expected ${{ env.ANDROID_VERSION_NAME }})."
+              exit 1
+            fi
+            "$BUILD_TOOLS/apksigner" verify --print-certs "$APK_PATH" || true
           fi
-          grep -nE "versionCode|versionName" android/app/build.gradle* || true
+          grep -nE "versionCode|versionName|shehabPersistent|shehabRelease" android/app/build.gradle* || true
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

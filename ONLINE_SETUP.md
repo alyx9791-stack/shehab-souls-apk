@@ -128,7 +128,7 @@ If `VITE_ONLINE_PROVIDER="rest"`, the client calls these endpoints (sending opti
 
 ---
 
-## 5. Capacitor Android Build
+## 5. Capacitor Android Build & Signing Notes
 
 No new native plugins are required; the online client uses standard `fetch`, `localStorage`, and `navigator.onLine`.
 
@@ -137,3 +137,12 @@ npm install --legacy-peer-deps
 npm run build
 npx cap sync android
 ```
+
+### Preventing `INSTALL_FAILED_UPDATE_INCOMPATIBLE`
+
+`scripts/sync-android-config.mjs` automatically configures `signingConfigs.shehabPersistent` and `signingConfigs.shehabRelease` inside `android/app/build.gradle`:
+
+- **Local builds:** Uses `~/.android/debug.keystore` consistently (or `ANDROID_KEYSTORE_PATH` / `-PandroidKeystorePath`), and uses release credentials (`ANDROID_RELEASE_KEYSTORE_PATH`, `ANDROID_RELEASE_STORE_PASSWORD`, `ANDROID_RELEASE_KEY_ALIAS`, `ANDROID_RELEASE_KEY_PASSWORD`) when provided.
+- **GitHub Actions CI (`.github/workflows/build-apk.yml`):** Restores a persistent debug keystore via `actions/cache` (or decodes `secrets.ANDROID_KEYSTORE_BASE64` when configured) so consecutive APK releases share the exact same signing certificate and update cleanly in place.
+- **Switching from an earlier build:** If a previous `1.0.3` (or earlier) APK was unsigned or signed with a different ephemeral CI keystore, perform **one clean uninstall** (`adb uninstall com.shehab.souls` or uninstall from Android app settings) before installing `1.0.4`. All subsequent builds using the same keystore will install directly as updates without uninstalling.
+

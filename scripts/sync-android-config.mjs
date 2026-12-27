@@ -41,6 +41,18 @@ function readExistingVersionCode() {
   return 0;
 }
 
+function compareSemver(a, b) {
+  const pa = String(a || '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const pb = String(b || '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] || 0;
+    const vb = pb[i] || 0;
+    if (va !== vb) return va - vb;
+  }
+  return 0;
+}
+
 function resolveVersionMeta() {
   const pkgPath = path.resolve('package.json');
   const pkgVersion = fs.existsSync(pkgPath)
@@ -55,17 +67,26 @@ function resolveVersionMeta() {
 
   const existingCode = readExistingVersionCode();
   const envCodeRaw = Number.parseInt(process.env.ANDROID_VERSION_CODE || '', 10);
-  const bumpedMinCode = existingCode > 0 ? existingCode + 1 : 4;
   const versionCode =
     Number.isFinite(envCodeRaw) && envCodeRaw > 1
-      ? Math.max(envCodeRaw, existingCode > 0 ? existingCode + 1 : envCodeRaw)
-      : Math.max(bumpedMinCode, commitCount + runNumber);
+      ? Math.max(envCodeRaw, existingCode + 1, 5)
+      : Math.max(5, existingCode + 1, commitCount + runNumber);
 
   const envName = normalizeVersionName(process.env.ANDROID_VERSION_NAME || '');
   const gitTag = normalizeVersionName(readSafeGit('git describe --tags --abbrev=0'));
   const pkgFallback =
     pkgVersion && pkgVersion !== '0.0.0' ? normalizeVersionName(pkgVersion) : '';
-  const versionName = envName || pkgFallback || gitTag || '1.0.4';
+  // Never allow an older git tag (e.g. 1.0.3) to downgrade a newer package.json version (e.g. 1.0.4)
+  const preferredPkgOrTag =
+    pkgFallback && gitTag
+      ? compareSemver(pkgFallback, gitTag) >= 0
+        ? pkgFallback
+        : gitTag
+      : pkgFallback || gitTag;
+  const versionName =
+    envName && pkgFallback && compareSemver(pkgFallback, envName) > 0 && !process.env.GITHUB_REF_NAME?.startsWith('v')
+      ? pkgFallback
+      : envName || preferredPkgOrTag || '1.0.4';
 
   return { existingCode, versionCode, versionName };
 }
@@ -100,6 +121,71 @@ function patchBuildGradle(existingCode, versionCode, versionName) {
       gradle = gradle.replace(/^\s*versionName\s+.+$/m, block);
     }
 
+    const signingBlock = [
+      '    // BEGIN SHEHAB_SOULS_SIGNING',
+      '    signingConfigs {',
+      '        shehabPersistent {',
+      "            def ksPath = (project.findProperty('androidKeystorePath') ?: System.getenv('ANDROID_KEYSTORE_PATH') ?: \"${System.getProperty('user.home')}/.android/debug.keystore\").toString()",
+      '            def ksFile = file(ksPath)',
+      '            if (ksFile.exists()) {',
+      '                storeFile ksFile',
+      "                storePassword ((project.findProperty('androidKeystorePassword') ?: System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: 'android').toString())",
+      "                keyAlias ((project.findProperty('androidKeyAlias') ?: System.getenv('ANDROID_KEY_ALIAS') ?: 'androiddebugkey').toString())",
+      "                keyPassword ((project.findProperty('androidKeyPassword') ?: System.getenv('ANDROID_KEY_PASSWORD') ?: 'android').toString())",
+      '            }',
+      '        }',
+      '        shehabRelease {',
+      "            def relPath = (project.findProperty('releaseStoreFile') ?: System.getenv('ANDROID_RELEASE_KEYSTORE_PATH') ?: '').toString()",
+      '            if (relPath) {',
+      '                def relFile = file(relPath)',
+      '                if (relFile.exists()) {',
+      '                    storeFile relFile',
+      "                    storePassword ((project.findProperty('releaseStorePassword') ?: System.getenv('ANDROID_RELEASE_STORE_PASSWORD') ?: '').toString())",
+      "                    keyAlias ((project.findProperty('releaseKeyAlias') ?: System.getenv('ANDROID_RELEASE_KEY_ALIAS') ?: '').toString())",
+      "                    keyPassword ((project.findProperty('releaseKeyPassword') ?: System.getenv('ANDROID_RELEASE_KEY_PASSWORD') ?: '').toString())",
+      '                }',
+      '            }',
+      '        }',
+      '    }',
+      '    // END SHEHAB_SOULS_SIGNING',
+    ].join('\n');
+
+    const signingMarkerRe = /\s*\/\/ BEGIN SHEHAB_SOULS_SIGNING[\s\S]*?\/\/ END SHEHAB_SOULS_SIGNING/;
+    if (signingMarkerRe.test(gradle)) {
+      gradle = gradle.replace(signingMarkerRe, `\n${signingBlock}`);
+    } else if (/^\s*buildTypes\s*\{/m.test(gradle)) {
+      gradle = gradle.replace(/^\s*buildTypes\s*\{/m, `${signingBlock}\n    buildTypes {`);
+    }
+
+    const buildTypeHook = [
+      '    // BEGIN SHEHAB_SOULS_SIGNING_ASSIGNMENT',
+      '    buildTypes {',
+      '        debug {',
+      '            if (signingConfigs.shehabPersistent.storeFile != null) {',
+      '                signingConfig signingConfigs.shehabPersistent',
+      '            }',
+      '        }',
+      '        release {',
+      '            if (signingConfigs.shehabRelease.storeFile != null) {',
+      '                signingConfig signingConfigs.shehabRelease',
+      '            } else if (signingConfigs.shehabPersistent.storeFile != null) {',
+      '                signingConfig signingConfigs.shehabPersistent',
+      '            }',
+      '        }',
+      '    }',
+      '    // END SHEHAB_SOULS_SIGNING_ASSIGNMENT',
+    ].join('\n');
+
+    const assignMarkerRe = /\s*\/\/ BEGIN SHEHAB_SOULS_SIGNING_ASSIGNMENT[\s\S]*?\/\/ END SHEHAB_SOULS_SIGNING_ASSIGNMENT/;
+    if (assignMarkerRe.test(gradle)) {
+      gradle = gradle.replace(assignMarkerRe, `\n${buildTypeHook}`);
+    } else {
+      const androidCloseRe = /^(\s*\}\s*\r?\n\s*(?:repositories|dependencies)\s*\{)/m;
+      if (androidCloseRe.test(gradle)) {
+        gradle = gradle.replace(androidCloseRe, `${buildTypeHook}\n$1`);
+      }
+    }
+
     fs.writeFileSync(groovyPath, gradle, 'utf8');
     console.log(
       `[android-config] Synced ${groovyPath}: versionCode ${existingCode || 'unset'} -> ${versionCode}, versionName=${versionName}`
@@ -129,6 +215,42 @@ function patchBuildGradle(existingCode, versionCode, versionName) {
       }
       gradleKts = gradleKts.replace(/^\s*versionCode\s*=\s*[^\r\n]+\r?\n?/m, '');
       gradleKts = gradleKts.replace(/^\s*versionName\s*=\s*.+$/m, block);
+    }
+
+    const ktsSigningBlock = [
+      '    // BEGIN SHEHAB_SOULS_SIGNING',
+      '    signingConfigs {',
+      '        create("shehabPersistent") {',
+      '            val ksPath = (project.findProperty("androidKeystorePath")?.toString() ?: System.getenv("ANDROID_KEYSTORE_PATH") ?: "${System.getProperty("user.home")}/.android/debug.keystore")',
+      '            val ksFile = file(ksPath)',
+      '            if (ksFile.exists()) {',
+      '                storeFile = ksFile',
+      '                storePassword = (project.findProperty("androidKeystorePassword")?.toString() ?: System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "android")',
+      '                keyAlias = (project.findProperty("androidKeyAlias")?.toString() ?: System.getenv("ANDROID_KEY_ALIAS") ?: "androiddebugkey")',
+      '                keyPassword = (project.findProperty("androidKeyPassword")?.toString() ?: System.getenv("ANDROID_KEY_PASSWORD") ?: "android")',
+      '            }',
+      '        }',
+      '        create("shehabRelease") {',
+      '            val relPath = (project.findProperty("releaseStoreFile")?.toString() ?: System.getenv("ANDROID_RELEASE_KEYSTORE_PATH") ?: "")',
+      '            if (relPath.isNotEmpty()) {',
+      '                val relFile = file(relPath)',
+      '                if (relFile.exists()) {',
+      '                    storeFile = relFile',
+      '                    storePassword = (project.findProperty("releaseStorePassword")?.toString() ?: System.getenv("ANDROID_RELEASE_STORE_PASSWORD") ?: "")',
+      '                    keyAlias = (project.findProperty("releaseKeyAlias")?.toString() ?: System.getenv("ANDROID_RELEASE_KEY_ALIAS") ?: "")',
+      '                    keyPassword = (project.findProperty("releaseKeyPassword")?.toString() ?: System.getenv("ANDROID_RELEASE_KEY_PASSWORD") ?: "")',
+      '                }',
+      '            }',
+      '        }',
+      '    }',
+      '    // END SHEHAB_SOULS_SIGNING',
+    ].join('\n');
+
+    const ktsSigningMarkerRe = /\s*\/\/ BEGIN SHEHAB_SOULS_SIGNING[\s\S]*?\/\/ END SHEHAB_SOULS_SIGNING/;
+    if (ktsSigningMarkerRe.test(gradleKts)) {
+      gradleKts = gradleKts.replace(ktsSigningMarkerRe, `\n${ktsSigningBlock}`);
+    } else if (/^\s*buildTypes\s*\{/m.test(gradleKts)) {
+      gradleKts = gradleKts.replace(/^\s*buildTypes\s*\{/m, `${ktsSigningBlock}\n    buildTypes {`);
     }
 
     fs.writeFileSync(ktsPath, gradleKts, 'utf8');
