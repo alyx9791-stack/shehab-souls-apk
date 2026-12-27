@@ -1,4 +1,5 @@
 export type UiThemeId =
+  | 'eclipse_slate'
   | 'obsidian_gold'
   | 'ember_ash'
   | 'rime_frost'
@@ -71,6 +72,61 @@ export interface UiThemeDef {
 }
 
 export const UI_THEMES: UiThemeDef[] = [
+  {
+    id: 'eclipse_slate',
+    nameAr: 'أردواز الكسوف الأزرق',
+    nameEn: 'Eclipse Slate',
+    swatch: ['#06080c', '#2563eb', '#7dd3fc'],
+    cssVars: {
+      '--theme-accent': '#38bdf8',
+      '--theme-accent-bright': '#bae6fd',
+      '--theme-border': 'rgba(100, 116, 139, 0.36)',
+      '--theme-border-strong': 'rgba(125, 211, 252, 0.66)',
+      '--theme-panel-top': 'rgba(11, 16, 26, 0.95)',
+      '--theme-panel-bot': 'rgba(6, 9, 15, 0.97)',
+      '--theme-card-top': 'rgba(20, 29, 43, 0.80)',
+      '--theme-card-bot': 'rgba(10, 15, 24, 0.90)',
+      '--theme-btn-pri-top': '#2563eb',
+      '--theme-btn-pri-bot': '#1e3a8a',
+      '--theme-btn-pri-border': 'rgba(125, 211, 252, 0.58)',
+      '--theme-btn-pri-glow': 'rgba(37, 99, 235, 0.36)',
+      '--theme-btn-sec-top': 'rgba(23, 33, 49, 0.90)',
+      '--theme-btn-sec-bot': 'rgba(12, 18, 28, 0.94)',
+      '--theme-btn-sec-hover-top': 'rgba(33, 48, 71, 0.95)',
+      '--theme-btn-sec-hover-bot': 'rgba(17, 25, 39, 0.97)',
+      '--theme-btn-sec-text': '#dbeafe',
+      '--theme-btn-ghost-bg': 'rgba(8, 12, 20, 0.74)',
+      '--theme-divider': 'rgba(56, 189, 248, 0.52)',
+    },
+    canvas: {
+      skyStops: ['#04060a', '#0a111d', '#132033', '#090e17', '#030407'],
+      sunGlow: ['rgba(125, 211, 252, 0.42)', 'rgba(37, 99, 235, 0.22)', 'rgba(15, 23, 42, 0.14)'],
+      coronaStroke: 'rgba(125, 211, 252, 0.68)',
+      traceryStroke: 'rgba(148, 163, 184, 0.18)',
+      discStops: ['#05070c', '#0b1220', '#1e3a5f'],
+      rayColors: ['rgba(125, 211, 252, 0.052)', 'rgba(59, 130, 246, 0.028)'],
+      spireFill: '#090d14',
+      spireRim: 'rgba(148, 163, 184, 0.22)',
+      windowGlow: 'rgba(56, 189, 248, 0.22)',
+      hazeStops: ['rgba(15, 23, 42, 0)', 'rgba(30, 41, 59, 0.42)', 'rgba(6, 9, 15, 0.88)'],
+      archFill: '#070a10',
+      cliffStops: ['#161f2e', '#0b1018', '#040609'],
+      cliffRim: 'rgba(125, 211, 252, 0.55)',
+      brazierGlow: ['rgba(56, 189, 248, 0.36)', 'rgba(37, 99, 235, 0.15)'],
+      flameOuter: '#38bdf8',
+      flameInner: '#e0f2fe',
+      cloakStops: ['#172847', '#243e6b', '#0d1729'],
+      cloakRim: 'rgba(125, 211, 252, 0.46)',
+      armorFill: '#3b4656',
+      armorRim: 'rgba(186, 230, 253, 0.54)',
+      visorFill: '#bae6fd',
+      visorShadow: '#38bdf8',
+      bladeStops: ['#475569', '#94a3b8', '#38bdf8', '#e0f2fe'],
+      bladeGlow: 'rgba(56, 189, 248, 0.52)',
+      emberWarm: '#38bdf8',
+      emberCool: '#94a3b8',
+    },
+  },
   {
     id: 'obsidian_gold',
     nameAr: 'الذهب البركاني',
@@ -733,7 +789,7 @@ export const UI_THEMES: UiThemeDef[] = [
   },
 ];
 
-export const DEFAULT_UI_THEME_ID: UiThemeId = 'obsidian_gold';
+export const DEFAULT_UI_THEME_ID: UiThemeId = 'eclipse_slate';
 
 export function isValidUiThemeId(value: unknown): value is UiThemeId {
   return typeof value === 'string' && UI_THEMES.some((t) => t.id === value);

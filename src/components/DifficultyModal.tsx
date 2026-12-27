@@ -52,7 +52,7 @@ export function DifficultyModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 backdrop-blur-sm p-3 sm:p-6">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/82 backdrop-blur-sm p-3 sm:p-6">
       <div className="relative w-full max-w-2xl max-h-[92dvh] overflow-y-auto obsidian-panel animate-panel-enter flex flex-col">
         {/* Header */}
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 px-5 py-4 bg-[#120f0c]/95 border-b border-[#c69a52]/20 backdrop-blur-md">

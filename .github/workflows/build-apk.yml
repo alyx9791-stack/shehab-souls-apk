@@ -54,7 +54,8 @@ jobs:
           RUN_NUMBER="${{ github.run_number }}"
 
           if [ -z "$VERSION_NAME" ]; then
-            VERSION_NAME="1.0.${COMMIT_COUNT}"
+            PKG_VER="$(node -e "try{const v=require('./package.json').version;if(v&&v!=='0.0.0')process.stdout.write(v)}catch{}" 2>/dev/null || true)"
+            VERSION_NAME="${PKG_VER:-1.0.${COMMIT_COUNT}}"
           fi
 
           INPUT_CODE="${{ inputs.version_code }}"
@@ -62,8 +63,8 @@ jobs:
             VERSION_CODE="$INPUT_CODE"
           else
             VERSION_CODE=$(( COMMIT_COUNT + RUN_NUMBER ))
-            if [ "$VERSION_CODE" -le 1 ]; then
-              VERSION_CODE=2
+            if [ "$VERSION_CODE" -lt 4 ]; then
+              VERSION_CODE=4
             fi
           fi
 
@@ -90,62 +91,68 @@ jobs:
           python3 -m pip install -q pillow
           python3 - << 'EOF'
           from PIL import Image
-          import glob, os
+          import os
 
-          explicit = [
-              "public/icon.png",
-              "public/icon.jpg",
-              "public/icon.jpeg",
-              "public/icon.webp",
-              "icon.png",
-              "icon.jpg",
-              "icon.jpeg",
-              "icon.webp",
-          ]
-          src = next((p for p in explicit if os.path.exists(p)), None)
+          full_src = "public/icon.png"
+          fg_src = "public/icon-foreground.png" if os.path.exists("public/icon-foreground.png") else full_src
+          bg_src = "public/icon-background.png" if os.path.exists("public/icon-background.png") else None
 
-          if not src:
-              pool = []
-              for folder in (".", "public"):
-                  if os.path.isdir(folder):
-                      for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp"):
-                          for p in glob.glob(os.path.join(folder, ext)):
-                              norm = p.replace("\\", "/")
-                              lower = norm.lower()
-                              if not any(k in lower for k in ("tile", "stone", "brick", "wall", "ground")):
-                                  pool.append(norm)
-              pool.sort(key=lambda p: (len(os.path.basename(p)) > 20, os.path.getmtime(p)), reverse=True)
-              src = pool[0] if pool else None
+          if not os.path.exists(full_src):
+              raise FileNotFoundError("Official app icon public/icon.png not found.")
 
-          if not src:
-              raise FileNotFoundError("لم يتم العثور على صورة الخوذة في المستودع.")
+          print("Using icon sources:", full_src, fg_src)
 
-          print("Using icon source:", src)
-
-          sizes = {
-              "mipmap-mdpi": 48,
-              "mipmap-hdpi": 72,
-              "mipmap-xhdpi": 96,
-              "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192,
+          densities = {
+              "mipmap-mdpi": (48, 108),
+              "mipmap-hdpi": (72, 162),
+              "mipmap-xhdpi": (96, 216),
+              "mipmap-xxhdpi": (144, 324),
+              "mipmap-xxxhdpi": (192, 432),
           }
 
-          img = Image.open(src).convert("RGBA")
-          w, h = img.size
-          side = min(w, h)
-          cropped = img.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
+          full_img = Image.open(full_src).convert("RGBA")
+          fg_img = Image.open(fg_src).convert("RGBA")
+          bg_img = (
+              Image.open(bg_src).convert("RGBA")
+              if bg_src
+              else Image.new("RGBA", (1024, 1024), (11, 16, 24, 255))
+          )
 
-          inner_size = int(side * 0.90)
-          inner = cropped.resize((inner_size, inner_size), Image.Resampling.LANCZOS)
-          canvas = Image.new("RGBA", (side, side), (15, 15, 18, 255))
-          canvas.paste(inner, ((side - inner_size) // 2, (side - inner_size) // 2), inner)
-
-          for folder, size in sizes.items():
+          for folder, (legacy_size, adaptive_size) in densities.items():
               out_dir = f"android/app/src/main/res/{folder}"
               os.makedirs(out_dir, exist_ok=True)
-              resized = canvas.resize((size, size), Image.Resampling.LANCZOS)
-              for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
-                  resized.save(os.path.join(out_dir, name))
+              for stale in ("ic_launcher.webp", "ic_launcher_round.webp", "ic_launcher_foreground.webp"):
+                  stale_path = os.path.join(out_dir, stale)
+                  if os.path.exists(stale_path):
+                      os.remove(stale_path)
+
+              full_resized = full_img.resize((legacy_size, legacy_size), Image.Resampling.LANCZOS)
+              full_resized.save(os.path.join(out_dir, "ic_launcher.png"))
+              full_resized.save(os.path.join(out_dir, "ic_launcher_round.png"))
+
+              fg_resized = fg_img.resize((adaptive_size, adaptive_size), Image.Resampling.LANCZOS)
+              fg_resized.save(os.path.join(out_dir, "ic_launcher_foreground.png"))
+
+              bg_resized = bg_img.resize((adaptive_size, adaptive_size), Image.Resampling.LANCZOS)
+              bg_resized.save(os.path.join(out_dir, "ic_launcher_background.png"))
+
+          values_dir = "android/app/src/main/res/values"
+          os.makedirs(values_dir, exist_ok=True)
+          with open(os.path.join(values_dir, "ic_launcher_background.xml"), "w", encoding="utf-8") as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#0B1018</color>\n</resources>\n')
+
+          anydpi_dir = "android/app/src/main/res/mipmap-anydpi-v26"
+          os.makedirs(anydpi_dir, exist_ok=True)
+          adaptive_xml = (
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+              '    <background android:drawable="@mipmap/ic_launcher_background" />\n'
+              '    <foreground android:drawable="@mipmap/ic_launcher_foreground" />\n'
+              '</adaptive-icon>\n'
+          )
+          for xml_name in ("ic_launcher.xml", "ic_launcher_round.xml"):
+              with open(os.path.join(anydpi_dir, xml_name), "w", encoding="utf-8") as f:
+                  f.write(adaptive_xml)
           EOF
 
       - name: Build Debug APK

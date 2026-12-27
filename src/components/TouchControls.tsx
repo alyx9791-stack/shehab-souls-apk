@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Crown, DoorOpen, Flame, Hand, Shield, Sparkles, Swords, Wind, Zap } from 'lucide-react';
+import { ArrowDown, ArrowUp, Crown, DoorOpen, Flame, Hand, Lock, Shield, Sparkles, Swords, Wind, Zap } from 'lucide-react';
 import { ASH_SPELLS } from '../game/expansions';
 import {
   AshSpellId,
@@ -13,6 +13,7 @@ import {
 } from '../game/types';
 import { getExpansionStrings, getNpcText, getProgressionStrings, getSpellText, getUiStrings, getWorldStrings } from '../i18n';
 import { sanitizeTouchHud } from '../game/storage';
+import { getInteractAnchorStyle } from '../game/uiConstants';
 import { getMenuStrings } from '../i18n/menuTranslations';
 
 interface TouchControlsProps {
@@ -32,7 +33,9 @@ interface TouchControlsProps {
   touchHud?: TouchHudConfig;
   hudOpacity?: number;
   hudCompact?: boolean;
+  hasTopTracker?: boolean;
   isSprinting?: boolean;
+  isCrawling?: boolean;
   onMove: (x: number, y: number) => void;
   onAction: (action: PlayerAction) => void;
   onGuardChange: (held: boolean) => void;
@@ -70,7 +73,9 @@ export function TouchControls({
   touchHud,
   hudOpacity = 0.92,
   hudCompact = false,
+  hasTopTracker = false,
   isSprinting = false,
+  isCrawling = false,
   onMove,
   onAction,
   onGuardChange,
@@ -173,30 +178,31 @@ export function TouchControls({
       : baseOpacity;
 
   return (
-    <div dir="ltr" className="pointer-events-none absolute inset-0 z-20 select-none touch-none">
-      {/* Left-Side Fixed Contextual Interact / Door Pill (clear of joystick, sprint & center screen) */}
+    <div dir="ltr" className="pointer-events-none fixed inset-0 z-[40] select-none touch-none">
+      {/* Unified Upper-Left Interact / Door / Sealed Pill (above virtual joystick, clear of top bar, tracker, and combat buttons) */}
       {interactPrompt && (
         <button
           type="button"
           onPointerDown={fire('interact')}
+          dir={lang === 'ar' ? 'rtl' : 'ltr'}
           aria-label={interactPrompt.kind === 'door' ? m.enterDoorPrompt : interactPrompt.label}
-          style={{
-            left: 'max(14px, env(safe-area-inset-left))',
-            top: hudCompact ? '31%' : '34%',
-            opacity: Math.max(0.82, baseOpacity),
-          }}
-          className={`pointer-events-auto absolute z-30 flex h-[38px] max-w-[168px] items-center gap-2 px-3.5 rounded-full border text-[#fef3c7] shadow-[0_6px_18px_rgba(0,0,0,0.65)] transition-transform active:scale-95 whitespace-nowrap ${
+          style={getInteractAnchorStyle(hudCompact, hasTopTracker, Math.max(0.92, baseOpacity))}
+          className={`pointer-events-auto absolute z-[45] flex min-h-[38px] max-w-[min(250px,42vw)] items-center gap-2 px-3.5 py-1.5 rounded-full border shadow-[0_6px_20px_rgba(0,0,0,0.72)] transition-transform active:scale-95 ${
             interactPrompt.kind === 'door'
-              ? 'border-[#f5c784]/90 bg-gradient-to-r from-[#4b3114]/94 to-[#20140a]/92'
-              : 'border-[#c99b56]/85 bg-gradient-to-r from-[#2e2012]/94 to-[#16100a]/92'
+              ? 'border-[#f5c784] bg-gradient-to-r from-[#5a3915]/96 to-[#241509]/95 text-[#fef3c7]'
+              : interactPrompt.kind === 'locked_gate'
+                ? 'border-[#ef6f5a]/90 bg-gradient-to-r from-[#3a1612]/96 to-[#1d0b09]/95 text-[#fde68a]'
+                : 'border-[#c99b56]/90 bg-gradient-to-r from-[#2e2012]/96 to-[#16100a]/95 text-[#fef3c7]'
           }`}
         >
           {interactPrompt.kind === 'door' ? (
             <DoorOpen className="h-4 w-4 shrink-0 text-[#f5c784]" />
+          ) : interactPrompt.kind === 'locked_gate' ? (
+            <Lock className="h-4 w-4 shrink-0 text-[#fca5a5]" />
           ) : (
             <Hand className="h-3.5 w-3.5 shrink-0 text-[#f5c784]" />
           )}
-          <span className="font-display text-[11px] font-bold tracking-[0.08em] truncate">
+          <span className="font-display text-[11px] font-bold tracking-[0.04em] leading-tight text-start truncate">
             {interactPrompt.kind === 'npc'
               ? getNpcText(lang, interactPrompt.id as NpcId).name
               : interactPrompt.kind === 'door'
@@ -274,14 +280,13 @@ export function TouchControls({
         </span>
       </button>
 
-      {/* Right Cluster: Slide / Crawl Button */}
+      {/* Right Cluster: Hold-to-Crawl Button (completely decoupled from Dash) */}
       <button
         type="button"
         onPointerDown={(ev) => {
           ev.preventDefault();
           ev.stopPropagation();
           ev.currentTarget.setPointerCapture(ev.pointerId);
-          onAction('slide');
           onCrawlChange(true);
         }}
         onPointerUp={() => onCrawlChange(false)}
@@ -289,7 +294,11 @@ export function TouchControls({
         onPointerLeave={() => onCrawlChange(false)}
         aria-label={p.btnCrawl}
         style={getButtonStyle('slide')}
-        className="pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border border-[#b8a586]/65 bg-gradient-to-b from-[#252019]/90 to-[#120f0c]/92 text-[#e8d9bd] shadow-[0_0_12px_rgba(184,165,134,0.18)] transition-all active:scale-90"
+        className={`pointer-events-auto absolute flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border transition-all active:scale-90 ${
+          isCrawling
+            ? 'border-[#7dd3fc] bg-gradient-to-b from-[#17364f]/95 to-[#0b1926]/98 text-[#e0f2fe] shadow-[0_0_18px_rgba(125,211,252,0.5)]'
+            : 'border-[#b8a586]/65 bg-gradient-to-b from-[#252019]/90 to-[#120f0c]/92 text-[#e8d9bd] shadow-[0_0_12px_rgba(184,165,134,0.18)]'
+        }`}
       >
         <span className="pointer-events-none absolute inset-[3px] rounded-full border border-white/10" />
         <ArrowDown className="h-[17px] w-[17px]" />

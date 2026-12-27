@@ -33,6 +33,22 @@
   }
 }
 
+/* Allow smooth scrolling & instant first-tap clicks inside menus/modals on Android WebView */
+.overflow-y-auto:not(.touch-none),
+.overflow-auto:not(.touch-none),
+.pause-menu-scroll {
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.pause-menu-scroll button,
+.obsidian-panel button,
+.obsidian-panel [role="button"] {
+  touch-action: pan-y manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
 .font-display {
   font-family: var(--font-display);
 }
@@ -214,6 +230,20 @@ html[lang="ar"] .font-display {
   background-color: #0d0c0b;
 }
 
+html:fullscreen,
+html:-webkit-full-screen,
+body:fullscreen,
+body:-webkit-full-screen,
+.viewport-shell:fullscreen,
+.viewport-shell:-webkit-full-screen {
+  width: 100vw;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: #080706;
+}
+
 /* Forced Landscape on a Portrait screen: centered widescreen stage with HUD above & touch controls unclipped below */
 .viewport-shell[data-layout="landscape-framed"] .game-canvas-wrap {
   position: absolute;
@@ -306,25 +336,25 @@ html[lang="ar"] .font-display {
 
 /* ==================== OBSIDIAN EDITORIAL UI (THEME-DRIVEN) ==================== */
 :root {
-  --theme-accent: #d99b4c;
-  --theme-accent-bright: #f5c784;
-  --theme-border: rgba(198, 154, 82, 0.30);
-  --theme-border-strong: rgba(245, 199, 132, 0.62);
-  --theme-panel-top: rgba(20, 17, 14, 0.94);
-  --theme-panel-bot: rgba(11, 9, 8, 0.96);
-  --theme-card-top: rgba(24, 20, 16, 0.76);
-  --theme-card-bot: rgba(14, 12, 10, 0.88);
-  --theme-btn-pri-top: #c97328;
-  --theme-btn-pri-bot: #994f15;
-  --theme-btn-pri-border: rgba(245, 199, 132, 0.55);
-  --theme-btn-pri-glow: rgba(184, 103, 36, 0.30);
-  --theme-btn-sec-top: rgba(38, 30, 22, 0.88);
-  --theme-btn-sec-bot: rgba(22, 18, 14, 0.92);
-  --theme-btn-sec-hover-top: rgba(54, 41, 29, 0.94);
-  --theme-btn-sec-hover-bot: rgba(30, 23, 17, 0.96);
-  --theme-btn-sec-text: #f3dfba;
-  --theme-btn-ghost-bg: rgba(14, 12, 10, 0.70);
-  --theme-divider: rgba(217, 155, 76, 0.48);
+  --theme-accent: #38bdf8;
+  --theme-accent-bright: #bae6fd;
+  --theme-border: rgba(100, 116, 139, 0.36);
+  --theme-border-strong: rgba(125, 211, 252, 0.66);
+  --theme-panel-top: rgba(11, 16, 26, 0.95);
+  --theme-panel-bot: rgba(6, 9, 15, 0.97);
+  --theme-card-top: rgba(20, 29, 43, 0.80);
+  --theme-card-bot: rgba(10, 15, 24, 0.90);
+  --theme-btn-pri-top: #2563eb;
+  --theme-btn-pri-bot: #1e3a8a;
+  --theme-btn-pri-border: rgba(125, 211, 252, 0.58);
+  --theme-btn-pri-glow: rgba(37, 99, 235, 0.36);
+  --theme-btn-sec-top: rgba(23, 33, 49, 0.90);
+  --theme-btn-sec-bot: rgba(12, 18, 28, 0.94);
+  --theme-btn-sec-hover-top: rgba(33, 48, 71, 0.95);
+  --theme-btn-sec-hover-bot: rgba(17, 25, 39, 0.97);
+  --theme-btn-sec-text: #dbeafe;
+  --theme-btn-ghost-bg: rgba(8, 12, 20, 0.74);
+  --theme-divider: rgba(56, 189, 248, 0.52);
 }
 
 .obsidian-panel {
@@ -344,7 +374,7 @@ html[lang="ar"] .font-display {
 }
 
 .obsidian-panel-no-blur {
-  background: linear-gradient(180deg, rgba(26, 14, 13, 0.98) 0%, rgba(12, 8, 8, 0.99) 100%);
+  background: linear-gradient(180deg, rgba(16, 22, 34, 0.98) 0%, rgba(8, 12, 20, 0.99) 100%);
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
@@ -367,7 +397,7 @@ html[lang="ar"] .font-display {
 .obsidian-btn-primary {
   background: linear-gradient(180deg, var(--theme-btn-pri-top) 0%, var(--theme-btn-pri-bot) 100%);
   border: 1px solid var(--theme-btn-pri-border);
-  color: #fcf7ef;
+  color: #f8fafc;
   box-shadow: 0 8px 28px var(--theme-btn-pri-glow), inset 0 1px 0 rgba(255, 255, 255, 0.24);
   transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), filter 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -378,14 +408,15 @@ html[lang="ar"] .font-display {
 }
 
 .obsidian-btn-primary:active {
-  transform: scale(0.98);
+  transform: scale(0.96);
+  filter: brightness(1.18);
 }
 
 .obsidian-btn-secondary {
   background: linear-gradient(180deg, var(--theme-btn-sec-top) 0%, var(--theme-btn-sec-bot) 100%);
   border: 1px solid var(--theme-border);
   color: var(--theme-btn-sec-text);
-  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), border-color 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 120ms ease;
 }
 
 .obsidian-btn-secondary:hover {
@@ -394,21 +425,29 @@ html[lang="ar"] .font-display {
 }
 
 .obsidian-btn-secondary:active {
-  transform: scale(0.98);
+  transform: scale(0.96);
+  filter: brightness(1.2);
+  border-color: var(--theme-border-strong);
 }
 
 .obsidian-btn-ghost {
   background: var(--theme-btn-ghost-bg);
   border: 1px solid var(--theme-border);
-  color: #dfd6c7;
+  color: #cbd5e1;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms cubic-bezier(0.16, 1, 0.3, 1), color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), border-color 140ms cubic-bezier(0.16, 1, 0.3, 1), color 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 120ms ease;
+}
+
+.obsidian-btn-ghost:active {
+  transform: scale(0.96);
+  filter: brightness(1.22);
+  border-color: var(--theme-border-strong);
 }
 
 .obsidian-btn-ghost:hover {
   border-color: var(--theme-border-strong);
-  color: #faf4ea;
+  color: #f8fafc;
 }
 
 .obsidian-btn-ghost:active {
@@ -430,10 +469,212 @@ html[lang="ar"] .font-display {
   animation: panelEnter 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* ==================== FLAMING SHEHAB SOULS TITLE ==================== */
+@keyframes titleFlamePulse {
+  0%, 100% {
+    filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.58)) drop-shadow(0 -4px 16px rgba(249, 115, 22, 0.36));
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    filter: drop-shadow(0 0 16px rgba(125, 211, 252, 0.82)) drop-shadow(0 -7px 24px rgba(251, 146, 60, 0.52));
+    transform: translateY(-1.5px) scale(1.012);
+  }
+}
+
+@keyframes titleFlameTongue {
+  0%, 100% {
+    opacity: 0.62;
+    transform: translateY(0) scaleY(1) scaleX(1);
+  }
+  33% {
+    opacity: 0.92;
+    transform: translateY(-3px) scaleY(1.12) scaleX(0.97);
+  }
+  66% {
+    opacity: 0.74;
+    transform: translateY(-1.5px) scaleY(0.94) scaleX(1.03);
+  }
+}
+
+@keyframes titleHeatShimmer {
+  0%, 100% {
+    opacity: 0.34;
+    transform: translateX(-6%) scaleX(1);
+  }
+  50% {
+    opacity: 0.62;
+    transform: translateX(6%) scaleX(1.06);
+  }
+}
+
+.shehab-title-flame-wrap {
+  animation: titleFlamePulse 2.8s ease-in-out infinite;
+}
+
+.shehab-flame-aura {
+  animation: titleFlameTongue 1.65s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.shehab-heat-shimmer {
+  animation: titleHeatShimmer 2.4s ease-in-out infinite;
+}
+
+/* ==================== LIQUID GLASS KEYBOARD ==================== */
+@keyframes lgKeyRipple {
+  0% {
+    opacity: 0.72;
+    transform: translate(-50%, -50%) scale(0.25);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.15);
+  }
+}
+
+.liquid-glass-kb {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, rgba(16, 26, 44, 0.72) 0%, rgba(6, 10, 18, 0.84) 100%);
+  background:
+    radial-gradient(120% 80% at 50% 0%, color-mix(in srgb, var(--theme-accent) 18%, rgba(255, 255, 255, 0.14)) 0%, transparent 56%),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--theme-card-top) 62%, rgba(255, 255, 255, 0.08)) 0%,
+      color-mix(in srgb, var(--theme-panel-bot) 74%, rgba(4, 8, 16, 0.52)) 100%
+    );
+  border: 1px solid rgba(148, 197, 255, 0.34);
+  border-color: color-mix(in srgb, var(--theme-border-strong) 72%, rgba(255, 255, 255, 0.24));
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.55),
+    0 0 24px color-mix(in srgb, var(--theme-btn-pri-glow) 55%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+}
+
+.liquid-glass-kb::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    transparent 34%,
+    transparent 68%,
+    rgba(125, 211, 252, 0.09) 100%
+  );
+}
+
+.liquid-glass-key {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(24, 35, 54, 0.62) 45%, rgba(12, 18, 30, 0.78) 100%);
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.16) 0%,
+      color-mix(in srgb, var(--theme-btn-sec-top) 56%, rgba(255, 255, 255, 0.05)) 42%,
+      color-mix(in srgb, var(--theme-btn-sec-bot) 68%, rgba(0, 0, 0, 0.2)) 100%
+    );
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-color: color-mix(in srgb, var(--theme-border) 82%, rgba(255, 255, 255, 0.22));
+  color: #f8fafc;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35),
+    0 2px 6px rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition:
+    transform 90ms cubic-bezier(0.2, 0.9, 0.2, 1),
+    filter 110ms ease,
+    border-color 110ms ease,
+    box-shadow 110ms ease;
+}
+
+.liquid-glass-key:hover {
+  border-color: rgba(186, 230, 253, 0.58);
+  border-color: color-mix(in srgb, var(--theme-accent-bright) 55%, rgba(255, 255, 255, 0.36));
+  filter: brightness(1.1);
+}
+
+.liquid-glass-key:active {
+  transform: scale(0.92);
+  border-color: var(--theme-accent-bright);
+  box-shadow:
+    0 0 12px var(--theme-btn-pri-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  filter: brightness(1.22);
+}
+
+.liquid-glass-key-special {
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.22) 0%, rgba(16, 26, 44, 0.72) 100%);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--theme-accent) 26%, rgba(255, 255, 255, 0.14)) 0%,
+      color-mix(in srgb, var(--theme-btn-sec-top) 64%, rgba(8, 14, 26, 0.28)) 100%
+    );
+  border-color: rgba(125, 211, 252, 0.48);
+  border-color: color-mix(in srgb, var(--theme-border-strong) 80%, rgba(255, 255, 255, 0.25));
+  color: var(--theme-accent-bright);
+}
+
+.liquid-glass-key-primary {
+  background: linear-gradient(180deg, var(--theme-btn-pri-top) 0%, var(--theme-btn-pri-bot) 100%);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--theme-btn-pri-top) 86%, rgba(255, 255, 255, 0.22)) 0%,
+      color-mix(in srgb, var(--theme-btn-pri-bot) 88%, rgba(0, 0, 0, 0.15)) 100%
+    );
+  border: 1px solid var(--theme-btn-pri-border);
+  border-color: color-mix(in srgb, var(--theme-btn-pri-border) 88%, rgba(255, 255, 255, 0.34));
+  color: #f8fafc;
+  box-shadow:
+    0 0 16px var(--theme-btn-pri-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+}
+
+.liquid-glass-key-primary:disabled {
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.46), rgba(15, 23, 42, 0.54));
+  border-color: rgba(148, 163, 184, 0.22);
+  color: rgba(203, 213, 225, 0.42);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  cursor: not-allowed;
+}
+
+.liquid-glass-ripple {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.65) 0%, rgba(125, 211, 252, 0.35) 52%, transparent 74%);
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--theme-accent-bright) 78%, #ffffff) 0%,
+    color-mix(in srgb, var(--theme-accent) 40%, transparent) 52%,
+    transparent 74%
+  );
+  animation: lgKeyRipple 320ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-souls-banner,
   .animate-subtle-float,
-  .animate-panel-enter {
+  .animate-panel-enter,
+  .shehab-title-flame-wrap,
+  .shehab-flame-aura,
+  .shehab-heat-shimmer,
+  .liquid-glass-ripple {
     animation: none;
   }
 }

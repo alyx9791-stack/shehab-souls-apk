@@ -2,7 +2,7 @@ import { KeyId, LanguageCode, SaveData } from './types';
 import { WORLD_ROOMS } from './world';
 
 export interface GateClueInfo {
-  gateKey: KeyId | 'boss_seal';
+  gateKey: KeyId | 'boss_seal' | `shortcut:${string}`;
   titleAr: string;
   titleEn: string;
   howToUnlockAr: string;
@@ -20,7 +20,7 @@ export interface TrackedObjective {
   targetRoomId: string;
   labelAr: string;
   labelEn: string;
-  gateKey?: KeyId | 'boss_seal';
+  gateKey?: KeyId | 'boss_seal' | `shortcut:${string}`;
 }
 
 export type WaypointDirection = 'left' | 'right' | 'top' | 'bottom' | 'here';
@@ -101,8 +101,120 @@ const KEY_CLUES: Record<KeyId, GateClueInfo> = {
   },
 };
 
+const SHORTCUT_CLUES: Record<string, GateClueInfo> = {
+  sc_courtyard_1: {
+    gateKey: 'shortcut:sc_courtyard_1',
+    titleAr: 'مختوم · بوابة الرواق',
+    titleEn: 'Sealed · Cloister Gate',
+    howToUnlockAr: 'اتجه شرقاً عبر «بوابة الحجاج» ثم اسحب «رافعة قوس الفناء» داخل «الرواق» لفتح هذا الباب المختوم.',
+    howToUnlockEn: 'Head east through Pilgrim Gate and pull the Courtyard Arch Lever in the Cloister to unseal this gate.',
+    locationAr: 'الرواق · بعد بوابة الحجاج شرق مذبح الفناء',
+    locationEn: 'Ashen Cloister · East past Pilgrim Gate',
+    targetRoomId: 'courtyard_cloister',
+    targetLabelAr: 'رافعة قوس الفناء · الرواق',
+    targetLabelEn: 'Arch Lever · Cloister',
+    objectiveKind: 'door',
+  },
+  sc_frost_1: {
+    gateKey: 'shortcut:sc_frost_1',
+    titleAr: 'مختوم · بوابة الصقيع',
+    titleEn: 'Sealed · Sanctum Arch',
+    howToUnlockAr: 'اسحب «رافعة قوس المقدس» داخل رواق الصقيع لفتح هذا الاختصار.',
+    howToUnlockEn: 'Pull the Sanctum Arch Lever inside the Frost Gallery to open this shortcut.',
+    locationAr: 'رواق الصقيع',
+    locationEn: 'Frost Gallery',
+    targetRoomId: 'frost_gallery',
+    targetLabelAr: 'رافعة الصقيع · الرواق',
+    targetLabelEn: 'Sanctum Lever · Gallery',
+    objectiveKind: 'door',
+  },
+  sc_foundry_1: {
+    gateKey: 'shortcut:sc_foundry_1',
+    titleAr: 'مختوم · بوابة البوتقة',
+    titleEn: 'Sealed · Crucible Gate',
+    howToUnlockAr: 'اسحب «رافعة البوتقة» عند «الجسر المنصهر» لفتح هذا الممر.',
+    howToUnlockEn: 'Pull the Crucible Lever on the Molten Span to unseal this passage.',
+    locationAr: 'الجسر المنصهر · المسبك',
+    locationEn: 'Molten Span · Foundry',
+    targetRoomId: 'foundry_bridge',
+    targetLabelAr: 'رافعة البوتقة · الجسر',
+    targetLabelEn: 'Crucible Lever · Span',
+    objectiveKind: 'door',
+  },
+  sc_abyss_1: {
+    gateKey: 'shortcut:sc_abyss_1',
+    titleAr: 'مختوم · بوابة القبو',
+    titleEn: 'Sealed · Vault Gate',
+    howToUnlockAr: 'اسحب «رافعة القبو» داخل «قبو الذخائر» لفتح هذا الباب.',
+    howToUnlockEn: 'Pull the Vault Lever inside the Reliquary Vault to open this gate.',
+    locationAr: 'قبو الذخائر · الهاوية',
+    locationEn: 'Reliquary Vault · Abyss',
+    targetRoomId: 'abyss_vault',
+    targetLabelAr: 'رافعة القبو · الهاوية',
+    targetLabelEn: 'Vault Lever · Abyss',
+    objectiveKind: 'door',
+  },
+};
+
+export function getShortcutShortHint(shortcutId: string, lang: LanguageCode): string {
+  const clue = SHORTCUT_CLUES[shortcutId];
+  if (!clue) {
+    return lang === 'ar' ? 'اسحب الرافعة' : 'Pull Lever';
+  }
+  if (shortcutId === 'sc_courtyard_1') {
+    return lang === 'ar' ? 'رافعة الرواق' : 'Cloister Lever';
+  }
+  if (shortcutId === 'sc_frost_1') {
+    return lang === 'ar' ? 'رافعة الصقيع' : 'Frost Lever';
+  }
+  if (shortcutId === 'sc_foundry_1') {
+    return lang === 'ar' ? 'رافعة البوتقة' : 'Crucible Lever';
+  }
+  if (shortcutId === 'sc_abyss_1') {
+    return lang === 'ar' ? 'رافعة القبو' : 'Vault Lever';
+  }
+  return lang === 'ar' ? 'اسحب الرافعة' : 'Pull Lever';
+}
+
+export function getShortcutClue(shortcutId: string, currentRoomId: string): GateClueInfo {
+  const known = SHORTCUT_CLUES[shortcutId];
+  if (known) return known;
+  // Dynamically locate the lever room if a shortcutId isn't pre-listed
+  for (const r of WORLD_ROOMS) {
+    const lv = r.levers.find((l) => l.shortcutId === shortcutId);
+    if (lv) {
+      return {
+        gateKey: `shortcut:${shortcutId}`,
+        titleAr: 'مختوم · بوابة رافعة',
+        titleEn: 'Sealed · Lever Gate',
+        howToUnlockAr: `اسحب رافعة «${lv.label}» لفتح هذا الباب المختوم.`,
+        howToUnlockEn: `Pull the "${lv.label}" lever to unseal this gate.`,
+        locationAr: r.name,
+        locationEn: r.name,
+        targetRoomId: r.id,
+        targetLabelAr: `${lv.label} · ${r.name}`,
+        targetLabelEn: `${lv.label} · ${r.name}`,
+        objectiveKind: 'door',
+      };
+    }
+  }
+  return {
+    gateKey: `shortcut:${shortcutId}`,
+    titleAr: 'البوابة مختومة',
+    titleEn: 'Sealed Gate',
+    howToUnlockAr: 'ابحث عن الرافعة المرتبطة بهذا الاختصار لفتح البوابة.',
+    howToUnlockEn: 'Find the lever linked to this shortcut to open the gate.',
+    locationAr: 'استكشف الغرف المجاورة',
+    locationEn: 'Explore nearby chambers',
+    targetRoomId: currentRoomId,
+    targetLabelAr: 'ابحث عن الرافعة',
+    targetLabelEn: 'Find Shortcut Lever',
+    objectiveKind: 'door',
+  };
+}
+
 export function getGateClue(
-  gateKey: KeyId | 'boss_seal',
+  gateKey: KeyId | 'boss_seal' | `shortcut:${string}`,
   currentRoomId: string
 ): GateClueInfo {
   if (gateKey === 'boss_seal') {
@@ -120,7 +232,10 @@ export function getGateClue(
       objectiveKind: 'boss',
     };
   }
-  return KEY_CLUES[gateKey];
+  if (gateKey.startsWith('shortcut:')) {
+    return getShortcutClue(gateKey.slice('shortcut:'.length), currentRoomId);
+  }
+  return KEY_CLUES[gateKey as KeyId];
 }
 
 export function getTrackedObjectiveFromClue(clue: GateClueInfo): TrackedObjective {

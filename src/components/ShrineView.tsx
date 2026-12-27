@@ -110,6 +110,8 @@ interface ShrineViewProps {
   onEquipSkin: (skinId: CharacterSkinId) => void;
   onEquipSwordSkin: (swordId: SwordSkinId) => void;
   onEquipTitle?: (titleId: string) => void;
+  onEvolveStarter?: () => void;
+  onEvolveStarterSword?: () => void;
   onClaimQuest: (questId: QuestId) => void;
   onFastTravel: (shrineId: ShrineId) => void;
   onOpenMap: () => void;
@@ -148,6 +150,8 @@ export function ShrineView({
   onEquipSkin,
   onEquipSwordSkin,
   onEquipTitle,
+  onEvolveStarter,
+  onEvolveStarterSword,
   onClaimQuest,
   onFastTravel,
   onOpenMap,
@@ -632,6 +636,8 @@ export function ShrineView({
             onEquipSkin={onEquipSkin}
             onEquipSwordSkin={onEquipSwordSkin}
             onEquipTitle={onEquipTitle}
+            onEvolveStarter={onEvolveStarter}
+            onEvolveStarterSword={onEvolveStarterSword}
             onClaimQuest={onClaimQuest}
           />
         )}
@@ -647,6 +653,8 @@ export function ShrineView({
             onEquipSkin={onEquipSkin}
             onEquipSwordSkin={onEquipSwordSkin}
             onEquipTitle={onEquipTitle}
+            onEvolveStarter={onEvolveStarter}
+            onEvolveStarterSword={onEvolveStarterSword}
             onClaimQuest={onClaimQuest}
           />
         )}

@@ -1,12 +1,16 @@
 import { useState } from 'react';
-import { CharacterSkinDef, SwordSkinDef } from '../game/types';
+import { CharacterSkinDef, StarterEvolutionStage, SwordSkinDef } from '../game/types';
 
 export function CharacterSkinPreview({
   skin,
   size = 64,
+  starterStage = 1,
+  starterSwordStage = 1,
 }: {
   skin: CharacterSkinDef;
   size?: number;
+  starterStage?: StarterEvolutionStage;
+  starterSwordStage?: StarterEvolutionStage;
 }) {
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -33,10 +37,40 @@ export function CharacterSkinPreview({
       aria-hidden="true"
     >
       {/* Subtle aura */}
-      <circle cx="0" cy="-42" r="26" fill={skin.particleColor} opacity="0.1" />
+      <circle
+        cx="0"
+        cy="-42"
+        r={skin.evolvableStarter && starterStage >= 3 ? 30 : 26}
+        fill={skin.particleColor}
+        opacity={skin.evolvableStarter ? (starterStage === 3 ? 0.24 : starterStage === 2 ? 0.16 : 0.1) : 0.1}
+      />
 
-      {/* Flowing Cloak */}
-      {skin.cloakStyle === 'wing_cape' ? (
+      {/* Tattered Cloak */}
+      {skin.helmStyle === 'eclipse_ridged' ? (
+        <g>
+          <path
+            d="M-6,-34 C-19,-22 -26,-6 -22,3 L-13,-1 L-9,3 L-2,-2 L5,1 L7,-34 Z"
+            fill={skin.cloakColor}
+            stroke={starterStage >= 2 ? '#38bdf8' : '#0b0908'}
+            strokeWidth={starterStage >= 2 ? '1.6' : '1.8'}
+          />
+          {/* Cracked greatsword slung behind */}
+          <g transform="translate(11,-12) rotate(-52)" stroke="#090c12" strokeWidth="1.2">
+            <rect x="-12" y="-1.8" width="9" height="3.6" fill="#1e293b" />
+            <rect x="-4" y="-5" width="3" height="10" fill={starterSwordStage >= 3 ? '#7dd3fc' : '#64748b'} />
+            <path
+              d="M-1,-3.2 L24,-2.5 L29,0 L24,2.5 L-1,3.2 Z"
+              fill={starterSwordStage >= 3 ? '#93c5fd' : starterSwordStage === 2 ? '#8ca0b8' : '#7c8a9c'}
+            />
+            <path
+              d="M3,-0.6 L8,1.2 L14,-1.4 L21,1"
+              fill="none"
+              stroke={starterSwordStage >= 3 ? '#bae6fd' : '#67e8f9'}
+              strokeWidth={starterSwordStage >= 3 ? '1.7' : '1.2'}
+            />
+          </g>
+        </g>
+      ) : skin.cloakStyle === 'wing_cape' ? (
         <path
           d="M-4,-34 L-26,-10 L-14,-4 L-22,2 L2,-4 Z"
           fill={skin.cloakColor}
@@ -90,8 +124,54 @@ export function CharacterSkinPreview({
       />
       <rect x="-10" y="-14" width="21" height="4" fill={skin.trimColor} opacity="0.85" />
       <rect x="-8" y="-33" width="16" height="4" fill={skin.trimColor} opacity="0.9" />
+      {skin.helmStyle === 'eclipse_ridged' && (
+        <g>
+          {/* Reinforced pauldrons in Stage 2+ & cyan chest fracture runes in Stage 3 */}
+          {starterStage >= 2 && (
+            <>
+              <ellipse cx="-10" cy="-31" rx="4.6" ry="3.6" fill={skin.trimColor} stroke="#090d14" strokeWidth="1.3" />
+              <ellipse cx="10" cy="-31" rx="4.6" ry="3.6" fill={skin.trimColor} stroke="#090d14" strokeWidth="1.3" />
+            </>
+          )}
+          {starterStage >= 3 && (
+            <path
+              d="M-4,-26 L0,-20 L4,-26 M0,-20 L0,-14"
+              fill="none"
+              stroke="#67e8f9"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+          )}
+        </g>
+      )}
 
       {/* Distinct Helm / Mask Silhouette */}
+      {skin.helmStyle === 'eclipse_ridged' && (
+        <g stroke="#090d14" strokeWidth="1.7">
+          {starterStage >= 3 && (
+            <g stroke="#38bdf8" strokeWidth="1.8" fill="none" opacity="0.85">
+              <circle cx="1" cy="-46" r="18" />
+              <path d="M-13,-57 L-17,-63 M-5,-62 L-7,-69 M5,-62 L7,-69 M13,-57 L17,-63" />
+            </g>
+          )}
+          {/* Dark neck cowl */}
+          <path d="M-12,-33 Q0,-45 12,-33 L5,-31 L0,-34 L-6,-31 Z" fill={skin.cloakColor} />
+          {/* Weathered steel ridged dome */}
+          <path
+            d="M-10.5,-37 Q-11.5,-56 1,-58 Q13,-56.5 11.5,-37.5 L4,-34.5 L-4,-34.5 Z"
+            fill={skin.armorColor}
+          />
+          {/* Central ridge crest */}
+          <path d="M0,-60 L4.5,-56.5 L5.2,-35 L1.4,-35 L0.8,-56 Z" fill={skin.trimColor} />
+          {/* T-visor shadow + cyan eye spark */}
+          <rect x="0.5" y="-45.5" width="10" height="3" fill="#070a10" stroke="none" />
+          <rect x="5" y="-45.5" width="2.2" height="7" fill="#070a10" stroke="none" />
+          <circle cx="6.6" cy="-44" r={starterStage >= 2 ? 2.2 : 1.6} fill={skin.eyeColor} stroke="none" />
+          {starterStage >= 2 && (
+            <line x1="-8" y1="-46" x2="10" y2="-46" stroke="#bae6fd" strokeWidth="1.2" />
+          )}
+        </g>
+      )}
       {skin.helmStyle === 'horned_mask' && (
         <g stroke="#0b0908" strokeWidth="1.7">
           <path d="M-6,-50 Q-16,-67 -3,-71 Q-4,-58 1,-52 Z" fill={skin.trimColor} />
@@ -284,9 +364,11 @@ export function CharacterSkinPreview({
 export function SwordSkinPreview({
   sword,
   size = 64,
+  starterSwordStage = 1,
 }: {
   sword: SwordSkinDef;
   size?: number;
+  starterSwordStage?: StarterEvolutionStage;
 }) {
   return (
     <svg
@@ -301,9 +383,9 @@ export function SwordSkinPreview({
         d="M-22,18 A28,28 0 0,1 22,-18"
         fill="none"
         stroke={sword.arcColor}
-        strokeWidth="5"
+        strokeWidth={sword.bladeStyle === 'cracked_greatsword' && starterSwordStage >= 3 ? '7' : '5'}
         strokeLinecap="round"
-        opacity="0.32"
+        opacity={sword.bladeStyle === 'cracked_greatsword' && starterSwordStage >= 2 ? '0.52' : '0.32'}
       />
       <path
         d="M-20,16 A28,28 0 0,1 20,-16"
@@ -317,9 +399,54 @@ export function SwordSkinPreview({
       <g transform="rotate(-42)" stroke="#0d0b09" strokeWidth="1.5" strokeLinejoin="round">
         {/* Hilt & Crossguard */}
         <rect x="-26" y="-2.5" width="12" height="5" fill={sword.hiltColor} />
-        <rect x="-15" y="-7.5" width="4" height="15" fill={sword.hiltColor} />
+        <rect
+          x="-15"
+          y="-7.5"
+          width="4"
+          height="15"
+          fill={sword.bladeStyle === 'cracked_greatsword' && starterSwordStage >= 3 ? '#7dd3fc' : sword.hiltColor}
+        />
 
         {/* Distinct Blade Shape */}
+        {sword.bladeStyle === 'cracked_greatsword' && (
+          <>
+            <path
+              d="M-11,-5.8 L22,-4.6 L32,0 L22,4.6 L-11,5.8 Z"
+              fill={
+                starterSwordStage >= 3
+                  ? '#93c5fd'
+                  : starterSwordStage === 2
+                    ? '#8ca0b8'
+                    : sword.bladeColor
+              }
+            />
+            <path
+              d="M-6,-1.2 L1,1.8 L8,-2.4 L15,2.1 L23,-1.2 L29,0"
+              fill="none"
+              stroke={starterSwordStage >= 3 ? '#e0f2fe' : sword.sparkColor}
+              strokeWidth={starterSwordStage >= 3 ? '2.1' : starterSwordStage === 2 ? '1.8' : '1.5'}
+              strokeLinecap="round"
+            />
+            {starterSwordStage >= 2 && (
+              <path
+                d="M1,1.8 L4,4.3 M8,-2.3 L12,-4.2 M16,2.1 L20,4.2"
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth="1.15"
+                strokeLinecap="round"
+              />
+            )}
+            {starterSwordStage >= 2 && (
+              <circle
+                cx="-12"
+                cy="0"
+                r={starterSwordStage >= 3 ? 2.4 : 1.7}
+                fill="#bae6fd"
+                stroke="none"
+              />
+            )}
+          </>
+        )}
         {sword.bladeStyle === 'nail' && (
           <path d="M-11,-3.5 L20,-2 L30,0 L20,2.5 L-11,3.5 Z" fill={sword.bladeColor} />
         )}

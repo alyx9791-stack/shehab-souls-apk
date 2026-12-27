@@ -995,6 +995,62 @@ if (penitent) {
   penitent.phase2Moves = ['triple_combo', 'abyss_vortex', 'shock_cross', 'judgment_lance'];
 }
 
+// ==================== UNIQUE CINEMATIC PROFILES & TOWERING ARCHETYPES ====================
+const BOSS_CINEMATIC_PROFILES: Record<
+  BossId,
+  {
+    introStyle: NonNullable<BossDefinition['introStyle']>;
+    archetype: NonNullable<BossDefinition['archetype']>;
+    scale: number;
+  }
+> = {
+  // Tier 1: Ashen Courtyard
+  warden: { introStyle: 'anvil_kneel', archetype: 'standard', scale: 1.24 },
+  saint: { introStyle: 'petal_descent', archetype: 'scarlet_duelist', scale: 1.28 },
+  behemoth: { introStyle: 'meteor_crater', archetype: 'starscourge', scale: 1.48 },
+  gravemaw: { introStyle: 'feast_devour', archetype: 'standard', scale: 1.36 },
+  bellkeeper: { introStyle: 'bell_toll', archetype: 'omen_king', scale: 1.36 },
+  // Tier 2: Bee Catacombs
+  osseous: { introStyle: 'soul_harvest', archetype: 'standard', scale: 1.32 },
+  rotweaver: { introStyle: 'bloom_cocoon', archetype: 'scarlet_duelist', scale: 1.3 },
+  shackle: { introStyle: 'chain_shatter', archetype: 'omen_king', scale: 1.46 },
+  lantern: { introStyle: 'wisp_coalesce', archetype: 'standard', scale: 1.28 },
+  catacomb: { introStyle: 'throne_ascent', archetype: 'golden_sovereign', scale: 1.44 },
+  // Tier 3: Frostveil Sanctum
+  frostfang: { introStyle: 'blizzard_prowl', archetype: 'standard', scale: 1.38 },
+  mirror: { introStyle: 'prism_shatter', archetype: 'scarlet_duelist', scale: 1.32 },
+  glacier: { introStyle: 'monolith_crack', archetype: 'starscourge', scale: 1.54 },
+  choirmaster: { introStyle: 'rime_chorus', archetype: 'standard', scale: 1.32 },
+  wintersire: { introStyle: 'whiteout_crown', archetype: 'golden_sovereign', scale: 1.46 },
+  // Tier 4: Gilded Foundry
+  smelter: { introStyle: 'slag_forge', archetype: 'starscourge', scale: 1.48 },
+  automaton: { introStyle: 'clockwork_boot', archetype: 'standard', scale: 1.4 },
+  cinderlash: { introStyle: 'whip_spiral', archetype: 'flame_praetor', scale: 1.36 },
+  crucible: { introStyle: 'lava_geyser', archetype: 'flame_praetor', scale: 1.58 },
+  anvilemp: { introStyle: 'gilded_anvil', archetype: 'golden_sovereign', scale: 1.5 },
+  // Tier 5: Abyssal Reliquary
+  penitent: { introStyle: 'thorn_crown', archetype: 'omen_king', scale: 1.42 },
+  bleedmoon: { introStyle: 'eclipse_tear', archetype: 'scarlet_duelist', scale: 1.4 },
+  voidstalk: { introStyle: 'shadow_blink', archetype: 'standard', scale: 1.36 },
+  reliquary: { introStyle: 'seal_unbinding', archetype: 'omen_king', scale: 1.48 },
+  abysslord: { introStyle: 'scarlet_duelist_bloom', archetype: 'scarlet_duelist', scale: 1.44 },
+  // Tier 6: Crown of Ash (5 Flagship Elden Ring-Inspired Archetypes + Final Eclipse Sovereign)
+  ashenknight: { introStyle: 'oath_salute', archetype: 'omen_king', scale: 1.56 },
+  sunbreaker: { introStyle: 'orbital_blades', archetype: 'golden_sovereign', scale: 1.52 },
+  dreadwyrm: { introStyle: 'serpent_coil', archetype: 'flame_praetor', scale: 1.64 },
+  paleking: { introStyle: 'starscourge_gravity', archetype: 'starscourge', scale: 1.72 },
+  cinderlord: { introStyle: 'zenith_throne_eclipse', archetype: 'golden_sovereign', scale: 1.78 },
+};
+
+for (const boss of BOSSES) {
+  const profile = BOSS_CINEMATIC_PROFILES[boss.id];
+  if (profile) {
+    boss.introStyle = profile.introStyle;
+    boss.archetype = profile.archetype;
+    boss.scale = profile.scale;
+  }
+}
+
 export const VALID_BOSS_IDS: ReadonlySet<BossId> = new Set(BOSSES.map((b) => b.id));
 
 export function getBossById(id: BossId): BossDefinition {

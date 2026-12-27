@@ -2,9 +2,12 @@ import { CHARACTER_SKINS } from './progression';
 import {
   CharacterSkinDef,
   CharacterSkinId,
+  ResourceBag,
+  ResourceKey,
   SkinRarity,
   SkinTierRank,
   SkinTraits,
+  StarterEvolutionStage,
 } from './types';
 
 export interface RarityMeta {
@@ -121,11 +124,104 @@ export const TIER_RANK_META: Record<SkinTierRank, TierRankMeta> = {
 
 export const TIER_ORDER: SkinTierRank[] = ['D', 'C', 'B', 'A', 'S'];
 
+export interface StarterEvolutionInfo {
+  stage: StarterEvolutionStage;
+  titleAr: string;
+  titleEn: string;
+  descAr: string;
+  descEn: string;
+  upgradeAsh: number;
+  upgradeResource?: ResourceKey;
+  upgradeResourceAmount?: number;
+  upgradeMaterials?: Partial<ResourceBag>;
+  traits: SkinTraits;
+}
+
+export const STARTER_EVOLUTION_STAGES: Record<StarterEvolutionStage, StarterEvolutionInfo> = {
+  1: {
+    stage: 1,
+    titleAr: 'الطور ١: المبتدئ',
+    titleEn: 'Stage 1: Initiate',
+    descAr: 'درع فولاذي متآكل، عباءة زرقاء ممزقة، وخوذة مسنّنة بشق فيروزي خافت.',
+    descEn: 'Weathered steel plate, tattered dark-blue cloak, and ridged helm with faint cyan glow.',
+    upgradeAsh: 0,
+    traits: {
+      rarity: 'common',
+      tierRank: 'D',
+      powerScore: 1,
+      hpBonus: 10,
+      staminaBonus: 6,
+      damagePct: 3,
+      speedPct: 2,
+      ashPct: 5,
+      parryBonusMs: 6,
+      perkAr: 'عزيمة الكسوف ١: درع متوازن ونصل متصدع بوهج سماوي أولي.',
+      perkEn: 'Eclipse Vow I: Balanced starter armor with a cracked cyan-veined blade.',
+    },
+  },
+  2: {
+    stage: 2,
+    titleAr: 'الطور ٢: المصقول',
+    titleEn: 'Stage 2: Forged',
+    descAr: 'ألواح كتف مدعّمة، عرف مصقول وحواف عباءة متوهجة مع قفزة في القوة.',
+    descEn: 'Reinforced pauldrons, double-ridged crest, and luminous cyan cloak trim.',
+    upgradeAsh: 2800,
+    upgradeResource: 'ironShards',
+    upgradeResourceAmount: 6,
+    upgradeMaterials: {
+      boneShards: 6,
+      ironShards: 6,
+    },
+    traits: {
+      rarity: 'rare',
+      tierRank: 'B',
+      powerScore: 8,
+      hpBonus: 54,
+      staminaBonus: 26,
+      damagePct: 14,
+      speedPct: 6,
+      ashPct: 14,
+      parryBonusMs: 24,
+      perkAr: 'عزيمة الكسوف ٢: فولاذ مصقول يكسر التوازن بصلابة وحسم.',
+      perkEn: 'Eclipse Vow II: Tempered steel armor boosting vigor, poise, and blade power.',
+    },
+  },
+  3: {
+    stage: 3,
+    titleAr: 'الطور ٣: سيّد الكسوف',
+    titleEn: 'Stage 3: Eclipse Sovereign',
+    descAr: 'هالة إكليل الكسوف، نقوش سماوية متشققة عبر الدرع، وأعلى تصنيف قتالي.',
+    descEn: 'Eclipse thorn-halo crown, glowing cyan armor runes, and S-tier sovereign might.',
+    upgradeAsh: 7200,
+    upgradeResource: 'cinderRelics',
+    upgradeResourceAmount: 5,
+    upgradeMaterials: {
+      ironShards: 12,
+      cinderRelics: 5,
+      shrineOfferings: 3,
+    },
+    traits: {
+      rarity: 'legendary',
+      tierRank: 'S',
+      powerScore: 15,
+      hpBonus: 98,
+      staminaBonus: 46,
+      damagePct: 26,
+      speedPct: 10,
+      ashPct: 25,
+      parryBonusMs: 42,
+      perkAr: 'سيادة الكسوف ٣: قمة التطور — هالة كسوف سماوية وطاقة عظمى للزعماء.',
+      perkEn: 'Eclipse Sovereign III: Peak form radiating celestial cyan energy and S-tier power.',
+    },
+  },
+};
+
 /**
- * Distinct gameplay traits, stats, and perks for all 16 characters,
- * strictly ordered Worst -> Best (powerScore 1..16).
+ * Distinct gameplay traits, stats, and perks for all characters,
+ * strictly ordered Worst -> Best.
  */
 export const SKIN_TRAITS_MAP: Record<CharacterSkinId, SkinTraits> = {
+  eclipse_knight: STARTER_EVOLUTION_STAGES[1].traits,
   ash_knight: {
     rarity: 'common',
     tierRank: 'D',
@@ -336,11 +432,26 @@ export const SKIN_TRAITS_MAP: Record<CharacterSkinId, SkinTraits> = {
   },
 };
 
-export function getSkinTraits(id: CharacterSkinId): SkinTraits {
-  return SKIN_TRAITS_MAP[id] ?? SKIN_TRAITS_MAP.ash_knight;
+export function normalizeStarterStage(stage?: number): StarterEvolutionStage {
+  if (stage === 2) return 2;
+  if (stage === 3) return 3;
+  return 1;
 }
 
-export function getSkinBonusMultipliers(id: CharacterSkinId): {
+export function getSkinTraits(
+  id: CharacterSkinId,
+  starterStage: StarterEvolutionStage = 1
+): SkinTraits {
+  if (id === 'eclipse_knight') {
+    return STARTER_EVOLUTION_STAGES[normalizeStarterStage(starterStage)].traits;
+  }
+  return SKIN_TRAITS_MAP[id] ?? SKIN_TRAITS_MAP.eclipse_knight;
+}
+
+export function getSkinBonusMultipliers(
+  id: CharacterSkinId,
+  starterStage: StarterEvolutionStage = 1
+): {
   hpBonus: number;
   staminaBonus: number;
   damageMult: number;
@@ -348,7 +459,7 @@ export function getSkinBonusMultipliers(id: CharacterSkinId): {
   ashMult: number;
   parryBonusSec: number;
 } {
-  const t = getSkinTraits(id);
+  const t = getSkinTraits(id, starterStage);
   return {
     hpBonus: t.hpBonus,
     staminaBonus: t.staminaBonus,
@@ -360,10 +471,14 @@ export function getSkinBonusMultipliers(id: CharacterSkinId): {
 }
 
 /**
- * All 16 character skins sorted strictly Worst -> Best (#1 -> #16).
+ * All character skins sorted strictly Worst -> Best.
  */
-export function getCharacterSkinsRankedWorstToBest(): CharacterSkinDef[] {
+export function getCharacterSkinsRankedWorstToBest(
+  starterStage: StarterEvolutionStage = 1
+): CharacterSkinDef[] {
   return [...CHARACTER_SKINS].sort(
-    (a, b) => getSkinTraits(a.id).powerScore - getSkinTraits(b.id).powerScore
+    (a, b) =>
+      getSkinTraits(a.id, starterStage).powerScore -
+      getSkinTraits(b.id, starterStage).powerScore
   );
 }

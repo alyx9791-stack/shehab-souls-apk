@@ -26,13 +26,17 @@ import {
 import {
   getCharacterSkinsRankedWorstToBest,
   getSkinTraits,
+  normalizeStarterStage,
   RARITY_META,
+  STARTER_EVOLUTION_STAGES,
   TIER_ORDER,
   TIER_RANK_META,
 } from '../game/skinTraits';
 import {
   getSwordsRankedWorstToBest,
   getSwordTraits,
+  normalizeStarterSwordStage,
+  STARTER_SWORD_EVOLUTION_STAGES,
 } from '../game/swordTraits';
 import {
   DEFAULT_TITLE_ID,
@@ -45,6 +49,7 @@ import {
   CharacterSkinId,
   LanguageCode,
   QuestId,
+  ResourceKey,
   SaveData,
   SwordQuestDef,
   SwordSkinId,
@@ -70,6 +75,8 @@ interface WardrobePanelProps {
   onEquipSkin: (skinId: CharacterSkinId) => void;
   onEquipSwordSkin: (swordId: SwordSkinId) => void;
   onEquipTitle?: (titleId: string) => void;
+  onEvolveStarter?: () => void;
+  onEvolveStarterSword?: () => void;
   onClaimQuest: (questId: QuestId) => void;
 }
 
@@ -81,6 +88,8 @@ export function WardrobePanel({
   onEquipSkin,
   onEquipSwordSkin,
   onEquipTitle,
+  onEvolveStarter,
+  onEvolveStarterSword,
   onClaimQuest,
 }: WardrobePanelProps) {
   const t = getUiStrings(lang);
@@ -97,9 +106,55 @@ export function WardrobePanel({
     setConfirmSkinId(null);
   }, [initialMode]);
 
-  const rankedSkins = useMemo(() => getCharacterSkinsRankedWorstToBest(), []);
+  const starterStage = normalizeStarterStage(save.starterStage);
+  const starterSkin = CHARACTER_SKINS.find((s) => s.id === 'eclipse_knight');
+  const starterStageInfo = STARTER_EVOLUTION_STAGES[starterStage];
+  const nextStarterStage = starterStage < 3 ? ((starterStage + 1) as 2 | 3) : null;
+  const nextStarterInfo = nextStarterStage ? STARTER_EVOLUTION_STAGES[nextStarterStage] : null;
+  const starterCostEntries = useMemo(() => {
+    if (!nextStarterInfo) return [];
+    const mats = nextStarterInfo.upgradeMaterials;
+    if (mats) {
+      return (Object.entries(mats) as [ResourceKey, number | undefined][]).filter(
+        (entry): entry is [ResourceKey, number] => (entry[1] ?? 0) > 0
+      );
+    }
+    if (nextStarterInfo.upgradeResource && nextStarterInfo.upgradeResourceAmount) {
+      return [[nextStarterInfo.upgradeResource, nextStarterInfo.upgradeResourceAmount]] as [ResourceKey, number][];
+    }
+    return [];
+  }, [nextStarterInfo]);
+  const canAffordStarterEvolve = Boolean(
+    nextStarterInfo &&
+      save.embers >= nextStarterInfo.upgradeAsh &&
+      starterCostEntries.every(([resKey, amt]) => save.resources[resKey] >= amt)
+  );
+
+  const starterSwordStage = normalizeStarterSwordStage(save.starterSwordStage);
+  const starterSword = SWORD_SKINS.find((s) => s.id === 'eclipse_greatsword');
+  const starterSwordInfo = STARTER_SWORD_EVOLUTION_STAGES[starterSwordStage];
+  const nextStarterSwordStage = starterSwordStage < 3 ? ((starterSwordStage + 1) as 2 | 3) : null;
+  const nextStarterSwordInfo = nextStarterSwordStage
+    ? STARTER_SWORD_EVOLUTION_STAGES[nextStarterSwordStage]
+    : null;
+  const starterSwordCostEntries = useMemo(() => {
+    if (!nextStarterSwordInfo) return [];
+    return (Object.entries(nextStarterSwordInfo.upgradeMaterials) as [ResourceKey, number | undefined][]).filter(
+      (entry): entry is [ResourceKey, number] => (entry[1] ?? 0) > 0
+    );
+  }, [nextStarterSwordInfo]);
+  const canAffordStarterSwordEvolve = Boolean(
+    nextStarterSwordInfo &&
+      save.embers >= nextStarterSwordInfo.upgradeAsh &&
+      starterSwordCostEntries.every(([resKey, amt]) => save.resources[resKey] >= amt)
+  );
+
+  const rankedSkins = useMemo(() => getCharacterSkinsRankedWorstToBest(starterStage), [starterStage]);
   const displaySkins = sortWorstToBest ? rankedSkins : CHARACTER_SKINS;
-  const rankedSwords = useMemo(() => getSwordsRankedWorstToBest(), []);
+  const rankedSwords = useMemo(
+    () => getSwordsRankedWorstToBest(starterSwordStage),
+    [starterSwordStage]
+  );
   const displaySwords = sortSwordsWorstToBest ? rankedSwords : SWORD_SKINS;
 
   const unlockedTitlesSet = useMemo(
@@ -261,16 +316,117 @@ export function WardrobePanel({
         </button>
       </div>
 
-      {/* CHARACTER SKINS GRID (16 skins with Rarity, Traits & D->S Tier Ranking) */}
+      {/* CHARACTER SKINS GRID (with Rarity, Traits, Starter Evolution & D->S Tier Ranking) */}
       {mode === 'skins' && (
         <div className="flex flex-col gap-2.5">
+          {/* Evolvable Starter Character Progression Card */}
+          {starterSkin && (
+            <div className="p-3 border border-[#38bdf8]/45 bg-gradient-to-br from-[#0b1320] via-[#0e1726] to-[#080c14] flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+              <div className="flex items-center gap-3 flex-1 min-w-0">
+                <div className="h-[68px] w-[66px] shrink-0 flex items-center justify-center bg-[#06090f] border border-[#38bdf8]/55">
+                  <CharacterSkinPreview
+                    skin={starterSkin}
+                    size={62}
+                    starterStage={starterStage}
+                    starterSwordStage={starterSwordStage}
+                  />
+                </div>
+                <div className="flex-1 min-w-0 flex flex-col gap-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-display text-xs sm:text-sm font-semibold text-[#e2f2ff] truncate">
+                      {getCharacterSkinName(lang, starterSkin.id)}
+                    </span>
+                    <span className="px-1.5 py-0.5 text-[9.5px] font-mono-num font-bold border border-[#38bdf8]/60 bg-[#0e2236] text-[#7dd3fc]">
+                      {isAr ? `الطور ${starterStage}/3` : `STAGE ${starterStage}/3`}
+                    </span>
+                    <span
+                      className="px-1.5 py-0.5 text-[9.5px] font-mono-num font-bold border"
+                      style={{
+                        color: TIER_RANK_META[starterStageInfo.traits.tierRank].textColor,
+                        borderColor: TIER_RANK_META[starterStageInfo.traits.tierRank].borderColor,
+                        backgroundColor: TIER_RANK_META[starterStageInfo.traits.tierRank].bgColor,
+                      }}
+                    >
+                      {starterStageInfo.traits.tierRank} · #{starterStageInfo.traits.powerScore}
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-[#9cb3cc] leading-snug line-clamp-2">
+                    {isAr ? starterStageInfo.descAr : starterStageInfo.descEn}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {([1, 2, 3] as const).map((st) => {
+                      const info = STARTER_EVOLUTION_STAGES[st];
+                      const activeSt = starterStage >= st;
+                      return (
+                        <span
+                          key={st}
+                          className={`px-1.5 py-0.5 text-[9px] font-mono-num border ${
+                            starterStage === st
+                              ? 'border-[#38bdf8] bg-[#12304d] text-[#e0f2fe]'
+                              : activeSt
+                                ? 'border-[#2563eb]/55 bg-[#0e1c2e] text-[#93c5fd]'
+                                : 'border-[#283446] bg-[#0a0f18] text-[#64748b]'
+                          }`}
+                        >
+                          {isAr ? `طور ${st}` : `S${st}`} ({info.traits.tierRank})
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col justify-center gap-1.5 sm:w-[210px] shrink-0">
+                {nextStarterInfo ? (
+                  <>
+                    <div className="text-[10px] text-[#bae6fd] leading-tight">
+                      <span className="font-semibold">
+                        {isAr ? nextStarterInfo.titleAr : nextStarterInfo.titleEn}
+                      </span>{' '}
+                      <span dir="ltr" className="font-mono-num text-[#7dd3fc]">
+                        (+{nextStarterInfo.traits.hpBonus - starterStageInfo.traits.hpBonus} HP, +
+                        {nextStarterInfo.traits.damagePct - starterStageInfo.traits.damagePct}% DMG ·{' '}
+                        {nextStarterInfo.traits.tierRank})
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canAffordStarterEvolve || !onEvolveStarter}
+                      onClick={() => onEvolveStarter?.()}
+                      className={`min-h-[38px] px-2.5 py-1 text-[11px] font-semibold border transition-colors flex flex-col items-center justify-center leading-tight ${
+                        canAffordStarterEvolve && onEvolveStarter
+                          ? 'border-[#38bdf8] bg-[#154e7a] hover:bg-[#1c649c] text-[#f0f9ff]'
+                          : 'border-[#293548] bg-[#0d141f] text-[#64748b] cursor-not-allowed'
+                      }`}
+                    >
+                      <span>{isAr ? 'تطوير البطل' : 'Evolve Starter'}</span>
+                      <span dir="ltr" className="text-[9px] font-mono-num opacity-90 text-center">
+                        {nextStarterInfo.upgradeAsh.toLocaleString()} {t.ash}
+                        {starterCostEntries.length > 0
+                          ? ` + ${starterCostEntries
+                              .map(([resKey, amt]) => `${amt} ${getResourceLabel(lang, resKey)}`)
+                              .join(' · ')}`
+                          : ''}
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <div className="min-h-[38px] px-3 border border-[#38bdf8]/55 bg-[#0f253b] text-[#e0f2fe] text-[11px] font-semibold flex items-center justify-center gap-1.5 text-center">
+                    <Sparkles className="h-3.5 w-3.5 text-[#7dd3fc] shrink-0" />
+                    <span>{isAr ? 'أقصى تطور · S' : 'Max Evolution · S'}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Ranking bar & 5-Tier Scale Legend */}
           <div className="flex flex-col gap-2 p-2.5 border border-[#3d3328] bg-[#120f0c]/95">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-[11px] font-medium text-[#e8cf9f]">
                 {isAr
-                  ? 'تصنيف الشخصيات (من الأضعف إلى الأقوى · #1 → #16)'
-                  : 'Character Ranking (Worst → Best · #1 → #16)'}
+                  ? `تصنيف الشخصيات (من الأضعف إلى الأقوى · #1 → #${CHARACTER_SKINS.length})`
+                  : `Character Ranking (Worst → Best · #1 → #${CHARACTER_SKINS.length})`}
               </div>
               <button
                 type="button"
@@ -312,7 +468,8 @@ export function WardrobePanel({
               const unlocked = save.unlockedSkins.includes(skin.id);
               const equipped = save.equippedSkin === skin.id;
               const unlockable = isCharacterSkinUnlockable(save, skin);
-              const traits = getSkinTraits(skin.id);
+              const cardStage = skin.evolvableStarter ? starterStage : 1;
+              const traits = getSkinTraits(skin.id, cardStage);
               const rarityMeta = RARITY_META[traits.rarity];
               const tierMeta = TIER_RANK_META[traits.tierRank];
 
@@ -355,10 +512,22 @@ export function WardrobePanel({
                         ? 'border-[#84cc16]/60'
                         : skin.combatStyle === 'boxing'
                           ? 'border-[#f59e0b]/70'
-                          : 'border-[#2d261f]'
+                          : skin.evolvableStarter
+                            ? 'border-[#38bdf8]/60'
+                            : 'border-[#2d261f]'
                     }`}
                   >
-                    <CharacterSkinPreview skin={skin} size={64} />
+                    <CharacterSkinPreview
+                      skin={skin}
+                      size={64}
+                      starterStage={cardStage}
+                      starterSwordStage={skin.evolvableStarter ? starterSwordStage : 1}
+                    />
+                    {skin.evolvableStarter && (
+                      <span className="absolute bottom-0.5 inset-x-0.5 px-1 py-0.5 text-[8px] font-bold tracking-wide bg-[#0d2238]/90 border border-[#38bdf8]/60 text-[#bae6fd] leading-none text-center truncate">
+                        {isAr ? `الطور ${starterStage}/3` : `STAGE ${starterStage}/3`}
+                      </span>
+                    )}
                     {skin.isPaid && !unlocked && (
                       <span className="absolute top-0.5 inset-x-0.5 px-1 py-0.5 text-[8px] font-bold tracking-wide bg-[#8a4d12]/95 border border-[#f5c784]/60 text-[#fff3d1] leading-none text-center truncate">
                         {isAr ? 'مدفوع' : 'PREMIUM'}
@@ -534,6 +703,106 @@ export function WardrobePanel({
           )}
           <p className="text-[11px] text-[#a89f91]">{p.questGatedHint}</p>
 
+          {/* Evolvable Starter Signature Greatsword Card */}
+          {starterSword && (
+            <div className="p-3 border border-[#38bdf8]/45 bg-gradient-to-br from-[#0b1320] via-[#0e1726] to-[#080c14] flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+              <div className="flex items-center gap-3 flex-1 min-w-0">
+                <div className="h-[68px] w-[66px] shrink-0 flex items-center justify-center bg-[#06090f] border border-[#38bdf8]/55">
+                  <SwordSkinPreview
+                    sword={starterSword}
+                    size={62}
+                    starterSwordStage={starterSwordStage}
+                  />
+                </div>
+                <div className="flex-1 min-w-0 flex flex-col gap-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-display text-xs sm:text-sm font-semibold text-[#e2f2ff] truncate">
+                      {isAr ? starterSwordInfo.titleAr : starterSwordInfo.titleEn}
+                    </span>
+                    <span className="px-1.5 py-0.5 text-[9.5px] font-mono-num font-bold border border-[#38bdf8]/60 bg-[#0e2236] text-[#7dd3fc]">
+                      {isAr ? `الرتبة ${starterSwordStage}/3` : `TIER ${starterSwordStage}/3`}
+                    </span>
+                    <span
+                      className="px-1.5 py-0.5 text-[9.5px] font-mono-num font-bold border"
+                      style={{
+                        color: TIER_RANK_META[starterSwordInfo.traits.tierRank].textColor,
+                        borderColor: TIER_RANK_META[starterSwordInfo.traits.tierRank].borderColor,
+                        backgroundColor: TIER_RANK_META[starterSwordInfo.traits.tierRank].bgColor,
+                      }}
+                    >
+                      {starterSwordInfo.traits.tierRank} · #{starterSwordInfo.traits.powerScore}
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-[#9cb3cc] leading-snug line-clamp-2">
+                    {isAr ? starterSwordInfo.descAr : starterSwordInfo.descEn}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {([1, 2, 3] as const).map((st) => {
+                      const info = STARTER_SWORD_EVOLUTION_STAGES[st];
+                      const activeSt = starterSwordStage >= st;
+                      return (
+                        <span
+                          key={st}
+                          className={`px-1.5 py-0.5 text-[9px] font-mono-num border ${
+                            starterSwordStage === st
+                              ? 'border-[#38bdf8] bg-[#12304d] text-[#e0f2fe]'
+                              : activeSt
+                                ? 'border-[#2563eb]/55 bg-[#0e1c2e] text-[#93c5fd]'
+                                : 'border-[#283446] bg-[#0a0f18] text-[#64748b]'
+                          }`}
+                        >
+                          {isAr ? `رتبة ${st}` : `T${st}`} ({info.traits.tierRank})
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col justify-center gap-1.5 sm:w-[225px] shrink-0">
+                {nextStarterSwordInfo ? (
+                  <>
+                    <div className="text-[10px] text-[#bae6fd] leading-tight">
+                      <span className="font-semibold">
+                        {isAr ? nextStarterSwordInfo.titleAr : nextStarterSwordInfo.titleEn}
+                      </span>{' '}
+                      <span dir="ltr" className="font-mono-num text-[#7dd3fc]">
+                        (+{nextStarterSwordInfo.traits.damagePct - starterSwordInfo.traits.damagePct}% DMG, +
+                        {nextStarterSwordInfo.traits.poiseBreak - starterSwordInfo.traits.poiseBreak} Poise ·{' '}
+                        {nextStarterSwordInfo.traits.tierRank})
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canAffordStarterSwordEvolve || !onEvolveStarterSword}
+                      onClick={() => onEvolveStarterSword?.()}
+                      className={`min-h-[38px] px-2.5 py-1 text-[11px] font-semibold border transition-colors flex flex-col items-center justify-center leading-tight ${
+                        canAffordStarterSwordEvolve && onEvolveStarterSword
+                          ? 'border-[#38bdf8] bg-[#154e7a] hover:bg-[#1c649c] text-[#f0f9ff]'
+                          : 'border-[#293548] bg-[#0d141f] text-[#64748b] cursor-not-allowed'
+                      }`}
+                    >
+                      <span>{isAr ? 'تطوير سيف البداية' : 'Evolve Greatsword'}</span>
+                      <span dir="ltr" className="text-[9px] font-mono-num opacity-90 text-center">
+                        {nextStarterSwordInfo.upgradeAsh.toLocaleString()} {t.ash}
+                        {starterSwordCostEntries.length > 0
+                          ? ` + ${starterSwordCostEntries
+                              .map(([resKey, amt]) => `${amt} ${getResourceLabel(lang, resKey)}`)
+                              .join(' · ')}`
+                          : ''}
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <div className="min-h-[38px] px-3 border border-[#38bdf8]/55 bg-[#0f253b] text-[#e0f2fe] text-[11px] font-semibold flex items-center justify-center gap-1.5 text-center">
+                    <Sparkles className="h-3.5 w-3.5 text-[#7dd3fc] shrink-0" />
+                    <span>{isAr ? 'سيف الكسوف الأقصى · S' : 'Sovereign Greatsword · S'}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Sword Ranking Bar & 5-Tier Scale Legend */}
           <div className="flex flex-col gap-2 p-2.5 border border-[#3d3328] bg-[#120f0c]/95">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -585,7 +854,7 @@ export function WardrobePanel({
                 ? SWORD_QUESTS.find((q) => q.id === sword.questId)
                 : undefined;
               const questReady = quest ? isQuestReadyToClaim(save, quest) : false;
-              const traits = getSwordTraits(sword.id);
+              const traits = getSwordTraits(sword.id, starterSwordStage);
               const rarityMeta = RARITY_META[traits.rarity];
               const tierMeta = TIER_RANK_META[traits.tierRank];
 
@@ -622,13 +891,26 @@ export function WardrobePanel({
                     </span>
                   </div>
 
-                  <div className="h-[64px] w-[64px] flex items-center justify-center bg-[#0c0a09] border border-[#2d261f]">
-                    <SwordSkinPreview sword={sword} size={58} />
+                  <div className="relative h-[64px] w-[64px] flex items-center justify-center bg-[#0c0a09] border border-[#2d261f]">
+                    <SwordSkinPreview
+                      sword={sword}
+                      size={58}
+                      starterSwordStage={sword.id === 'eclipse_greatsword' ? starterSwordStage : 1}
+                    />
+                    {sword.id === 'eclipse_greatsword' && (
+                      <span className="absolute bottom-0.5 inset-x-0.5 px-1 py-0.5 text-[8px] font-bold tracking-wide bg-[#0d2238]/90 border border-[#38bdf8]/60 text-[#bae6fd] leading-none text-center truncate">
+                        {isAr ? `الرتبة ${starterSwordStage}/3` : `TIER ${starterSwordStage}/3`}
+                      </span>
+                    )}
                   </div>
 
                   <div className="min-w-0 w-full flex flex-col gap-0.5">
                     <div className="font-display text-xs sm:text-sm font-semibold text-[#f3ece0] truncate">
-                      {getSwordSkinName(lang, sword.id)}
+                      {sword.id === 'eclipse_greatsword'
+                        ? isAr
+                          ? starterSwordInfo.titleAr
+                          : starterSwordInfo.titleEn
+                        : getSwordSkinName(lang, sword.id)}
                     </div>
                     <div className="text-[9.5px] font-mono-num text-[#c5b9a6] truncate">
                       {formatStr(p.minLevel, { lvl: sword.minLevel })}
@@ -900,7 +1182,7 @@ export function WardrobeModal({ open, onClose, ...rest }: WardrobeModalProps) {
   const p = getProgressionStrings(rest.lang);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 backdrop-blur-sm p-2.5 sm:p-5">
+    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/82 backdrop-blur-sm p-2.5 sm:p-5">
       <div className="w-full max-w-4xl max-h-[92dvh] flex flex-col obsidian-panel animate-panel-enter overflow-hidden">
         <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[#c69a52]/20 bg-[#14110e]/90 shrink-0">
           <div className="flex items-center gap-2">

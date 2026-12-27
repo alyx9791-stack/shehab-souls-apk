@@ -1,7 +1,14 @@
 import { memo, useMemo } from 'react';
 import { Flame, RotateCcw, Swords } from 'lucide-react';
 import { BossId, LanguageCode, ShrineId } from '../game/types';
-import { formatStr, getBossLocalized, getExpansionStrings, getUiStrings, getWorldStrings } from '../i18n';
+import {
+  formatStr,
+  getBossLocalized,
+  getExpansionStrings,
+  getRoomNameLocalized,
+  getUiStrings,
+  getWorldStrings,
+} from '../i18n';
 
 interface DefeatModalProps {
   open: boolean;
@@ -13,7 +20,9 @@ interface DefeatModalProps {
   shadeLostOnLastDeath: boolean;
   bossRushActive: boolean;
   lastShrineId: ShrineId;
+  checkpointRoomId?: string;
   onRespawnAtShrine: (shrineId: ShrineId) => void;
+  onRespawnAtCheckpoint?: () => void;
   onRetryBossArena: () => void;
   onQuitToTitle: () => void;
 }
@@ -28,7 +37,9 @@ export const DefeatModal = memo(function DefeatModal({
   shadeLostOnLastDeath,
   bossRushActive,
   lastShrineId,
+  checkpointRoomId,
   onRespawnAtShrine,
+  onRespawnAtCheckpoint,
   onRetryBossArena,
   onQuitToTitle,
 }: DefeatModalProps) {
@@ -37,6 +48,9 @@ export const DefeatModal = memo(function DefeatModal({
     const w = getWorldStrings(lang);
     const e = getExpansionStrings(lang);
     const bossLoc = wasBossFight && bossId ? getBossLocalized(lang, bossId) : null;
+    const cpRoomLabel = checkpointRoomId
+      ? getRoomNameLocalized(lang, checkpointRoomId, checkpointRoomId)
+      : '';
     return {
       banner: w.youFallenBanner,
       subtitle: bossLoc ? `${bossLoc.name} · ${bossLoc.title}` : t.youDied,
@@ -46,15 +60,20 @@ export const DefeatModal = memo(function DefeatModal({
           : null,
       shadeLostPrev: e.shadeLostPrev,
       respawnShrine: w.respawnShrine,
+      respawnCheckpoint: checkpointRoomId
+        ? lang === 'ar'
+          ? `نقطة الحفظ (${cpRoomLabel})`
+          : `Checkpoint (${cpRoomLabel})`
+        : '',
       retryBossArena: w.retryBossArena,
       quitToTitle: w.quitToTitle,
     };
-  }, [lang, wasBossFight, bossId, guiltEmbers]);
+  }, [lang, wasBossFight, bossId, guiltEmbers, checkpointRoomId]);
 
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#070404]/90 p-4 sm:p-5">
+    <div className="fixed inset-0 z-[88] flex items-center justify-center bg-[#070404]/90 p-4 sm:p-5">
       <div className="w-full max-w-md obsidian-panel-crimson obsidian-panel-no-blur animate-panel-enter p-5 sm:p-8 flex flex-col gap-4 sm:gap-5 text-center max-h-[92dvh] overflow-y-auto no-scrollbar">
         <div>
           <h2 className="font-display text-2xl sm:text-4xl font-semibold tracking-[0.16em] text-[#d64538]">
@@ -80,6 +99,16 @@ export const DefeatModal = memo(function DefeatModal({
         )}
 
         <div className="flex flex-col gap-2.5">
+          {checkpointRoomId && onRespawnAtCheckpoint && !bossRushActive && (
+            <button
+              type="button"
+              onClick={onRespawnAtCheckpoint}
+              className="min-h-[48px] w-full border border-[#38bdf8]/75 bg-[#0e2230] hover:bg-[#133044] text-[#e0f2fe] font-display text-sm font-semibold tracking-[0.1em] flex items-center justify-center gap-2 transition-colors px-3"
+            >
+              <Flame className="h-4 w-4 shrink-0 text-[#7dd3fc]" />
+              <span className="truncate">{strings.respawnCheckpoint}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onRespawnAtShrine(lastShrineId)}

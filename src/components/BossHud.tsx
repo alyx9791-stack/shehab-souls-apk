@@ -9,6 +9,7 @@ import {
   Flame,
   Gamepad2,
   Key,
+  Lock,
   LogOut,
   Maximize2,
   Minimize2,
@@ -23,6 +24,7 @@ import { getBossById } from '../game/bosses';
 import type { StoryPathGuidance, WaypointHint } from '../game/gateGuidance';
 import { BUFF_META } from '../game/progression';
 import { getTitleById, getTitleName } from '../game/titlesRewards';
+import { getInteractAnchorStyle } from '../game/uiConstants';
 import {
   AshSpellId,
   BossBannerState,
@@ -66,6 +68,7 @@ interface BossHudProps {
   onToggleFullscreen: () => void;
   onOpenMap: () => void;
   onPause: () => void;
+  onInteract?: () => void;
   activeRoomCode?: string | null;
   activeRoomRole?: 'host' | 'guest' | null;
   activeRoomConnected?: boolean;
@@ -100,6 +103,7 @@ export function BossHud({
   onToggleFullscreen,
   onOpenMap,
   onPause,
+  onInteract,
   activeRoomCode,
   activeRoomRole,
   activeRoomConnected,
@@ -213,7 +217,7 @@ export function BossHud({
   };
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between">
+    <div className="pointer-events-none fixed inset-0 z-[35] flex flex-col justify-between">
       {/* Responsive top HUD: single-row 3-zone bar in mobile landscape, compact 2-row in portrait */}
       <div className="hud-top-container">
         <div className="hud-top-grid">
@@ -236,7 +240,11 @@ export function BossHud({
                   style={{ width: `${stamTrailPct}%` }}
                 />
                 <div
-                  className="absolute inset-y-0 start-0 bg-gradient-to-r from-[#28593d] to-[#52a373]"
+                  className={`absolute inset-y-0 start-0 transition-colors ${
+                    hud.staminaExhausted
+                      ? 'bg-gradient-to-r from-[#7c2d12] to-[#d97706]'
+                      : 'bg-gradient-to-r from-[#28593d] to-[#52a373]'
+                  }`}
                   style={{ width: `${stamPct}%` }}
                 />
               </div>
@@ -374,6 +382,13 @@ export function BossHud({
                         backgroundColor: hud.bossFainted ? '#facc15' : '#a3e635',
                       }}
                     />
+                  </div>
+                )}
+                {hud.bossParryPunish && (
+                  <div className="flex justify-center mt-0.5">
+                    <span className="px-1.5 py-[1px] border border-[#7dd3fc]/80 bg-[#0c1d28]/90 text-[9px] sm:text-[10px] font-semibold tracking-wider text-[#bae6fd] animate-pulse">
+                      {lang === 'ar' ? 'نافذة رد!' : 'COUNTER OPEN'}
+                    </span>
                   </div>
                 )}
               </>
@@ -563,38 +578,44 @@ export function BossHud({
             >
               {hud.toast.kind === 'key' ? (
                 <Key className="h-3.5 w-3.5 text-[#f5c784]" />
+              ) : hud.toast.kind === 'checkpoint' ? (
+                <Flame className="h-3.5 w-3.5 text-[#7dd3fc]" />
               ) : (
                 <Sparkles className="h-3.5 w-3.5 text-[#f5b971]" />
               )}
               <span>
                 {hud.toast.kind === 'key'
                   ? formatStr(w.keyGranted, { key: hud.toast.label ?? '' })
-                  : hud.toast.kind === 'xp'
-                    ? `+${hud.toast.amount} ${p.xpLabel}`
-                    : hud.toast.kind === 'skin'
-                      ? `+${hud.toast.amount} ${p.toastSkinToken}`
-                      : hud.toast.kind === 'flask'
-                        ? `+${hud.toast.amount} ${p.toastFlaskRefill}`
-                        : hud.toast.kind === 'quest'
-                          ? p.toastQuestComplete
-                          : hud.toast.kind === 'charm'
-                            ? `${getCharmText(lang, (hud.toast.label as CharmId) || 'longnail').name} +`
-                            : hud.toast.kind === 'notch'
-                              ? `+${hud.toast.amount} ${e.notchesLabel}`
-                              : hud.toast.kind === 'ability'
-                                ? `${getAbilityText(lang, (hud.toast.label as TraversalAbilityId) || 'double_jump').name} +`
-                                : hud.toast.kind === 'spell'
-                                  ? `${getSpellText(lang, (hud.toast.label as AshSpellId) || 'vengeful_wave').name} +`
-                                  : hud.toast.kind === 'shade'
-                                    ? formatStr(e.shadeReclaimed, {
-                                        ash: hud.toast.amount.toLocaleString(),
-                                        xp: hud.toast.label ?? '0',
-                                      })
-                                    : hud.toast.kind === 'buff'
-                                      ? `${getBuffLabel(lang, (hud.toast.label as BuffKind) || 'might')} +`
-                                      : `+${hud.toast.amount} ${
-                                          hud.toast.kind === 'ash' ? t.ash : getResourceLabel(lang, hud.toast.kind)
-                                        }`}
+                  : hud.toast.kind === 'checkpoint'
+                    ? lang === 'ar'
+                      ? `تم إشعال نقطة حفظ${hud.toast.label ? `: ${hud.toast.label}` : ''}`
+                      : `Checkpoint Lit${hud.toast.label ? `: ${hud.toast.label}` : ''}`
+                    : hud.toast.kind === 'xp'
+                      ? `+${hud.toast.amount} ${p.xpLabel}`
+                      : hud.toast.kind === 'skin'
+                        ? `+${hud.toast.amount} ${p.toastSkinToken}`
+                        : hud.toast.kind === 'flask'
+                          ? `+${hud.toast.amount} ${p.toastFlaskRefill}`
+                          : hud.toast.kind === 'quest'
+                            ? p.toastQuestComplete
+                            : hud.toast.kind === 'charm'
+                              ? `${getCharmText(lang, (hud.toast.label as CharmId) || 'longnail').name} +`
+                              : hud.toast.kind === 'notch'
+                                ? `+${hud.toast.amount} ${e.notchesLabel}`
+                                : hud.toast.kind === 'ability'
+                                  ? `${getAbilityText(lang, (hud.toast.label as TraversalAbilityId) || 'double_jump').name} +`
+                                  : hud.toast.kind === 'spell'
+                                    ? `${getSpellText(lang, (hud.toast.label as AshSpellId) || 'vengeful_wave').name} +`
+                                    : hud.toast.kind === 'shade'
+                                      ? formatStr(e.shadeReclaimed, {
+                                          ash: hud.toast.amount.toLocaleString(),
+                                          xp: hud.toast.label ?? '0',
+                                        })
+                                      : hud.toast.kind === 'buff'
+                                        ? `${getBuffLabel(lang, (hud.toast.label as BuffKind) || 'might')} +`
+                                        : `+${hud.toast.amount} ${
+                                            hud.toast.kind === 'ash' ? t.ash : getResourceLabel(lang, hud.toast.kind)
+                                          }`}
               </span>
             </div>
           </div>
@@ -603,7 +624,7 @@ export function BossHud({
         {/* Optional Toggleable Objective Waypoint Arrow Pill */}
         {waypointHint && (
           <div className="pointer-events-auto flex justify-center mt-1">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[#c69a52]/70 bg-[#14100b]/92 text-[10.5px] sm:text-xs text-[#f5dca8] shadow-md max-w-[92vw]">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[#c69a52]/70 bg-[#14100b]/92 text-[10.5px] sm:text-xs text-[#f5dca8] shadow-md max-w-[min(62vw,460px)]">
               <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[#2a1f12] border border-[#d99b4c]/70 text-[#f5c784] shrink-0">
                 {waypointHint.direction === 'left' ? (
                   <ArrowLeft className="h-3 w-3" />
@@ -656,7 +677,7 @@ export function BossHud({
         {/* Story Path Tracker (non-blocking top banner when enabled & outside boss fight) */}
         {storyGuidance && !hud.bossActive && !waypointHint && (
           <div className="pointer-events-none flex justify-center mt-1 px-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 border border-[var(--theme-border)] bg-[#0f0c09]/84 backdrop-blur-sm text-[10.5px] sm:text-xs text-[#f5efe4] shadow-md max-w-[92vw]">
+            <div className="inline-flex items-center gap-2 px-3 py-1 border border-[var(--theme-border)] bg-[#0f0c09]/84 backdrop-blur-sm text-[10.5px] sm:text-xs text-[#f5efe4] shadow-md max-w-[min(62vw,480px)]">
               <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-[var(--theme-border-strong)] bg-black/50 text-[var(--theme-accent-bright)] shrink-0">
                 {storyGuidance.direction === 'left' ? (
                   <ArrowLeft className="h-3 w-3" />
@@ -704,54 +725,113 @@ export function BossHud({
         </div>
       )}
 
-      {/* Cinematic Skippable Boss Intro Nameplate (lower-third, leaves boss silhouette unobstructed) */}
+      {/* Cinematic Skippable Boss Intro Nameplate & Elden Ring Letterbox Cutscene */}
       {hud.bossIntroActive && hud.bossActive && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[18%] sm:bottom-[10%] z-30 flex flex-col items-center px-4 gap-2">
-          <div className="pointer-events-auto relative w-full max-w-md px-5 py-2.5 text-center bg-gradient-to-r from-transparent via-[#090706]/92 to-transparent border-y border-[#d99b4c]/55">
-            <p className="font-display text-base sm:text-2xl font-bold tracking-[0.14em] text-[#f5d29c] drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)] truncate">
-              {bossLoc.name}
-            </p>
-            <p className="text-[10px] sm:text-xs tracking-[0.18em] uppercase text-[#c7baa6] truncate mt-0.5">
-              {bossLoc.title}
-            </p>
-            <div className="mt-1.5 h-[2px] w-full bg-white/10 overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-[#d99b4c] to-[#f7dc8d]"
-                style={{ width: `${Math.round(Math.max(0, Math.min(1, hud.bossIntroProgress ?? 0)) * 100)}%` }}
-              />
+        <>
+          <div className="pointer-events-none fixed inset-x-0 top-0 z-[25] h-12 sm:h-16 bg-black/95 transition-transform duration-300 animate-slide-down border-b border-[#d99b4c]/30" />
+          <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[25] h-12 sm:h-16 bg-black/95 transition-transform duration-300 animate-slide-up border-t border-[#d99b4c]/30" />
+          <div className="pointer-events-none fixed inset-x-0 bottom-[14%] sm:bottom-[11%] z-30 flex flex-col items-center px-4 gap-2">
+            <div className="pointer-events-auto relative w-full max-w-lg px-6 py-3.5 text-center bg-gradient-to-r from-transparent via-[#090706]/95 to-transparent border-y-2 border-[#d99b4c]/70 shadow-2xl backdrop-blur-sm">
+              <div className="absolute inset-0 bg-[#16100b]/40 pointer-events-none" />
+              <div className="relative z-10 flex flex-col items-center gap-1">
+                {hud.bossIntroStyle && (
+                  <p className="text-[9px] sm:text-[10px] tracking-[0.28em] uppercase text-[#d99b4c]/90 font-semibold">
+                    {(() => {
+                      const ar = lang === 'ar';
+                      switch (hud.bossIntroStyle) {
+                        case 'feast_devour':
+                          return ar ? 'وليمة الهالكين' : 'FEAST OF THE FALLEN';
+                        case 'soul_harvest':
+                          return ar ? 'حصاد الأرواح' : 'HARVEST OF SOULS';
+                        case 'throne_ascent':
+                          return ar ? 'صعود العرش' : 'ASCENT FROM THE THRONE';
+                        case 'zenith_throne_eclipse':
+                          return ar ? 'كسوف الشعلة الأولى' : 'ECLIPSE OF THE FIRST FLAME';
+                        case 'scarlet_duelist_bloom':
+                          return ar ? 'تفتح نصل القرمز' : 'SCARLET BLOOM AWAKENS';
+                        case 'starscourge_gravity':
+                          return ar ? 'جاذبية النجوم الساقطة' : 'SCOURGE OF FALLING STARS';
+                        case 'serpent_coil':
+                          return ar ? 'أفاعي اللهب الأبدي' : 'SERPENTS OF THE ABYSSAL PYRE';
+                        case 'orbital_blades':
+                          return ar ? 'شظايا السيادة الذهبية' : 'SHATTERED GOLDEN SOVEREIGN';
+                        case 'oath_salute':
+                          return ar ? 'ملك الخراب المنبوذ' : 'OMEN KING OF RUIN';
+                        case 'chain_shatter':
+                          return ar ? 'تحطيم الأغلال' : 'CHAINS UNBOUND';
+                        case 'bell_toll':
+                          return ar ? 'قرع الناقوس الأخير' : 'THE FINAL TOLL';
+                        case 'eclipse_tear':
+                          return ar ? 'انشقاق الكسوف القرمزي' : 'CRIMSON ECLIPSE REND';
+                        default:
+                          return ar ? 'سيد الرماد' : 'HEIR OF ASH';
+                      }
+                    })()}
+                  </p>
+                )}
+                <p className="font-display text-lg sm:text-3xl font-bold tracking-[0.18em] text-[#f5d896] drop-shadow-[0_2px_12px_rgba(0,0,0,0.98)] truncate">
+                  {bossLoc.name}
+                </p>
+                <p className="text-xs sm:text-sm tracking-[0.22em] uppercase text-[#c7b9a6] font-medium truncate">
+                  {bossLoc.title}
+                </p>
+                <div className="mt-2 h-[2.5px] w-full max-w-xs bg-white/10 overflow-hidden rounded-full">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#d99b4c] via-[#f7dc8d] to-[#d99b4c]"
+                    style={{ width: `${Math.round(Math.max(0, Math.min(1, hud.bossIntroProgress ?? 0)) * 100)}%` }}
+                  />
+                </div>
+                {onSkipBossIntro && (
+                  <button
+                    type="button"
+                    onClick={onSkipBossIntro}
+                    className="mt-2.5 px-4 py-1.5 rounded border border-[#d99b4c]/80 bg-[#1e160e]/95 text-[11px] font-semibold tracking-[0.16em] text-[#f5d29c] hover:bg-[#332415] hover:text-white transition-colors shadow-md"
+                  >
+                    {m.skipIntroBtn}
+                  </button>
+                )}
+              </div>
             </div>
-            {onSkipBossIntro && (
-              <button
-                type="button"
-                onClick={onSkipBossIntro}
-                className="mt-2 px-3.5 py-1 rounded-full border border-[#d99b4c]/70 bg-[#1e160e]/92 text-[10px] font-semibold tracking-[0.14em] text-[#f5d29c] hover:bg-[#332415] transition-colors"
-              >
-                {m.skipIntroBtn}
-              </button>
-            )}
           </div>
+        </>
+      )}
+
+      {/* Unified Upper-Left Interact / Door / Sealed Prompt (non-touch / gamepad mode) */}
+      {!touchActive && (!hud.deathLifecycle || hud.deathLifecycle === 'alive') && hud.hp > 0 && hud.interactPrompt && (
+        <div dir="ltr" className="pointer-events-none fixed inset-0 z-[45]">
+          <button
+            type="button"
+            onClick={() => onInteract?.()}
+            dir={lang === 'ar' ? 'rtl' : 'ltr'}
+            style={getInteractAnchorStyle(false, Boolean(waypointHint || (storyGuidance && !hud.bossActive)), 0.96)}
+            className={`pointer-events-auto absolute inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-xs shadow-[0_6px_20px_rgba(0,0,0,0.72)] max-w-[min(280px,44vw)] transition-transform active:scale-95 ${
+              hud.interactPrompt.kind === 'locked_gate'
+                ? 'border-[#ef6f5a]/90 bg-gradient-to-r from-[#3a1612]/96 to-[#1d0b09]/95 text-[#fde68a]'
+                : hud.interactPrompt.kind === 'door'
+                  ? 'border-[#f5c784] bg-gradient-to-r from-[#5a3915]/96 to-[#241509]/95 text-[#fef3c7]'
+                  : 'border-[#d99b4c]/85 bg-gradient-to-r from-[#2e2012]/96 to-[#16100a]/95 text-[#fef3c7]'
+            }`}
+          >
+            <span className="px-1.5 py-0.5 rounded bg-[#2e2318] border border-[#b58742]/70 font-mono-num text-[10px] text-[#f5c784] shrink-0">
+              E
+            </span>
+            {hud.interactPrompt.kind === 'locked_gate' && (
+              <Lock className="h-3.5 w-3.5 text-[#fca5a5] shrink-0" />
+            )}
+            <span className="font-medium leading-tight text-start truncate">
+              {hud.interactPrompt.kind === 'npc'
+                ? `${e.talkPrompt} · ${getNpcText(lang, hud.interactPrompt.id as NpcId).name}`
+                : hud.interactPrompt.kind === 'door'
+                  ? m.enterDoorPrompt
+                  : hud.interactPrompt.label}
+            </span>
+          </button>
         </div>
       )}
 
-      {/* Bottom: Left-Side Desktop Interact Prompt + Subtle Control Hint */}
+      {/* Bottom: Subtle Desktop Control Hint */}
       {!touchActive && (!hud.deathLifecycle || hud.deathLifecycle === 'alive') && hud.hp > 0 && (
-        <div className="hud-desktop-hint pb-3 px-4 flex items-end justify-between gap-4">
-          <div className="flex items-center">
-            {hud.interactPrompt && (
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[#d99b4c]/80 bg-[#16110c]/92 text-xs text-[#f5e3c1] shadow-lg whitespace-nowrap">
-                <span className="px-1.5 py-0.5 rounded bg-[#2e2318] border border-[#b58742]/70 font-mono-num text-[10px] text-[#f5c784]">
-                  E
-                </span>
-                <span className="font-medium">
-                  {hud.interactPrompt.kind === 'npc'
-                    ? `${e.talkPrompt} · ${getNpcText(lang, hud.interactPrompt.id as NpcId).name}`
-                    : hud.interactPrompt.kind === 'door'
-                      ? m.enterDoorPrompt
-                      : hud.interactPrompt.label}
-                </span>
-              </div>
-            )}
-          </div>
+        <div className="hud-desktop-hint pb-3 px-4 flex items-end justify-end gap-4">
           <p className="text-[10px] sm:text-[11px] font-mono-num text-[#b8ae9f]/65 tracking-wide text-end drop-shadow truncate">
             {w.worldHint} · {p.crawlHint} · [1/2/3] {e.spellsTitle}
           </p>

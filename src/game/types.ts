@@ -49,7 +49,10 @@ export interface CleanKillRecord {
   highDeflect: boolean;
 }
 
+export type StarterEvolutionStage = 1 | 2 | 3;
+
 export type CharacterSkinId =
+  | 'eclipse_knight'
   | 'ash_knight'
   | 'penitent_iron'
   | 'pale_vessel'
@@ -68,6 +71,7 @@ export type CharacterSkinId =
   | 'mohamed_el_muadal';
 
 export type SwordSkinId =
+  | 'eclipse_greatsword'
   | 'pilgrim_nail'
   | 'iron_cleaver'
   | 'verdigris_fang'
@@ -240,6 +244,46 @@ export type BossWeaponStyle =
   | 'flail'
   | 'scepter';
 
+export type BossArchetype =
+  | 'standard'
+  | 'scarlet_duelist'
+  | 'starscourge'
+  | 'golden_sovereign'
+  | 'omen_king'
+  | 'flame_praetor';
+
+export type BossIntroStyle =
+  | 'anvil_kneel'
+  | 'petal_descent'
+  | 'meteor_crater'
+  | 'feast_devour'
+  | 'bell_toll'
+  | 'soul_harvest'
+  | 'bloom_cocoon'
+  | 'chain_shatter'
+  | 'wisp_coalesce'
+  | 'throne_ascent'
+  | 'blizzard_prowl'
+  | 'prism_shatter'
+  | 'monolith_crack'
+  | 'rime_chorus'
+  | 'whiteout_crown'
+  | 'slag_forge'
+  | 'clockwork_boot'
+  | 'whip_spiral'
+  | 'lava_geyser'
+  | 'gilded_anvil'
+  | 'thorn_crown'
+  | 'eclipse_tear'
+  | 'shadow_blink'
+  | 'seal_unbinding'
+  | 'scarlet_duelist_bloom'
+  | 'oath_salute'
+  | 'orbital_blades'
+  | 'serpent_coil'
+  | 'starscourge_gravity'
+  | 'zenith_throne_eclipse';
+
 export type ArenaThemeId = 'stone' | 'crypt' | 'frost' | 'foundry' | 'abyss' | 'crown';
 
 export type BossMoveId =
@@ -289,6 +333,9 @@ export interface BossDefinition {
   portraitUrl?: string;
   silhouette: BossSilhouette;
   weapon: BossWeaponStyle;
+  archetype?: BossArchetype;
+  introStyle?: BossIntroStyle;
+  scale?: number;
   arenaTheme: ArenaThemeId;
   arenaTint: string;
   damageScale: number;
@@ -440,13 +487,17 @@ export interface SaveData {
     targetRoomId: string;
     labelAr: string;
     labelEn: string;
-    gateKey?: KeyId | 'boss_seal';
+    gateKey?: KeyId | 'boss_seal' | `shortcut:${string}`;
   } | null;
   touchHud?: TouchHudConfig;
   hudOpacity?: number;
   hudCompact?: boolean;
   storyTrackerEnabled?: boolean;
   uiTheme?: string;
+  starterStage?: StarterEvolutionStage;
+  starterSwordStage?: StarterEvolutionStage;
+  checkpointRoomId?: string;
+  checkpointX?: number;
 }
 
 export type SkinRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'mythic' | 'legendary';
@@ -485,6 +536,7 @@ export interface ActiveBuff {
 export interface CharacterSkinDef {
   id: CharacterSkinId;
   helmStyle:
+    | 'eclipse_ridged'
     | 'hood_visor'
     | 'capirote'
     | 'horned_mask'
@@ -517,6 +569,7 @@ export interface CharacterSkinDef {
   owner_only?: boolean;
   isPaid?: boolean;
   noSword?: boolean;
+  evolvableStarter?: boolean;
   combatStyle?: 'sword' | 'headbutt' | 'kick_gas' | 'boxing';
   portraitUrl?: string;
   traits?: SkinTraits;
@@ -525,6 +578,7 @@ export interface CharacterSkinDef {
 export interface SwordSkinDef {
   id: SwordSkinId;
   bladeStyle:
+    | 'cracked_greatsword'
     | 'nail'
     | 'cleaver'
     | 'curved'
@@ -723,6 +777,9 @@ export interface RoomDef {
   crawlArches?: CrawlArchDef[];
   shrineId?: ShrineId;
   shrineX?: number;
+  checkpointX?: number;
+  checkpointLabelEn?: string;
+  checkpointLabelAr?: string;
   bossId?: BossId;
   bossSpawnX?: number;
   bossGrantKey?: KeyId;
@@ -764,7 +821,8 @@ export interface ResourceToast {
     | 'notch'
     | 'ability'
     | 'spell'
-    | 'shade';
+    | 'shade'
+    | 'checkpoint';
   amount: number;
   label?: string;
 }
@@ -868,6 +926,8 @@ export interface HudSnapshot {
   bossCanRiposte: boolean;
   bossIntroActive?: boolean;
   bossIntroProgress?: number;
+  bossIntroStyle?: BossIntroStyle;
+  bossArchetype?: BossArchetype;
   bossIntroBossId?: BossId;
   elapsedSec: number;
   playerCombo: number;
@@ -920,6 +980,9 @@ export interface HudSnapshot {
   bloodCursed?: boolean;
   fighterBanter?: { text: string; speaker: string; timeout: number } | null;
   cleanKillActive?: boolean;
+  staminaExhausted?: boolean;
+  bossParryPunish?: boolean;
+  checkpointRoomId?: string;
 }
 
 export type DeathLifecycle = 'alive' | 'dying' | 'dead' | 'respawning';

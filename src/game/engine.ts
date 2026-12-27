@@ -1,6 +1,7 @@
 import { soundEngine } from './audio';
 import { BOSSES, getBossById } from './bosses';
 import { getDifficultyConfig } from './difficulty';
+import { triggerGamepadRumble } from './gamepad';
 import {
   ASH_SPELLS,
   getCharmDef,
@@ -26,7 +27,7 @@ import {
   isHeadbuttOnlySkin,
   isKickGasSkin,
 } from './progression';
-import { GateClueInfo, getGateClue } from './gateGuidance';
+import { GateClueInfo, getGateClue, getShortcutShortHint } from './gateGuidance';
 import { getSkinBonusMultipliers } from './skinTraits';
 import { getSwordTraits } from './swordTraits';
 import { drawCharacterHelm, drawHeldBlade, drawWorldChest } from './skinRenderer';
@@ -224,6 +225,7 @@ interface SlashEffect {
   maxLife: number;
   color: string;
   coreColor?: string;
+  tier?: number;
 }
 
 interface DamageNumber {
@@ -336,6 +338,9 @@ interface PlayerEntity {
   squashY: number;
   runCycle: number;
   crouching: boolean;
+  crawlPhase: 'none' | 'entering' | 'crawling' | 'exiting';
+  crawlPhaseTimer: number;
+  crawlBlend: number;
   crawlCycle: number;
   slideDir: 1 | -1;
   slideCooldown: number;
@@ -351,11 +356,13 @@ interface PlayerEntity {
   maxStamina: number;
   staminaTrail: number;
   staminaRegenDelay: number;
+  staminaExhaustTimer: number;
   flasks: number;
   maxFlasks: number;
   state: PlayerStateKind;
   stateTimer: number;
   stateDuration: number;
+  attackLockoutTimer: number;
   slashDir: SlashDir;
   comboStep: number;
   comboResetTimer: number;
@@ -411,6 +418,7 @@ interface BossEntity {
   maxDaze: number;
   faintTimer: number;
   faintCount: number;
+  parryPunishTimer: number;
   fakeoutDone?: boolean;
   isFakeoutKneeling?: boolean;
   fakeoutTimer?: number;
@@ -430,6 +438,9 @@ interface EnemyEntity {
   vy: number;
   w: number;
   h: number;
+  baseH: number;
+  isCrawling: boolean;
+  crawlWaitTimer: number;
   facingDir: 1 | -1;
   hp: number;
   maxHp: number;
@@ -549,7 +560,23 @@ interface EngineCallbacks {
   onEnemySlain?: () => void;
   onParrySuccess?: () => void;
   onRiposteSuccess?: () => void;
+  onCheckpointReached?: (roomId: string, x: number) => void;
 }
+
+const AUTO_CHECKPOINTS: Record<string, { x: number; labelEn: string; labelAr: string }> = {
+  courtyard_gate: { x: 610, labelEn: "Pilgrim's Gate", labelAr: 'بوابة الحاج' },
+  courtyard_cloister: { x: 695, labelEn: 'Bell Cloister Threshold', labelAr: 'عتبة رواق الأجراس' },
+  crypt_ossuary: { x: -690, labelEn: 'Ossuary Approach', labelAr: 'مدخل المعظمة' },
+  crypt_mire: { x: -540, labelEn: 'Lantern Mire Steps', labelAr: 'عتبة المستنقع المسحور' },
+  frost_nave: { x: 640, labelEn: 'Frozen Nave Seal', labelAr: 'ختم الصحن المتجمد' },
+  frost_gallery: { x: 640, labelEn: 'Glacial Spire Approach', labelAr: 'مدخل البرج الجليدي' },
+  foundry_furnace: { x: 515, labelEn: 'Smeltery Gatehouse', labelAr: 'بوابة المسبك' },
+  foundry_bridge: { x: 640, labelEn: 'Molten Span End', labelAr: 'نهاية جسر الحمم' },
+  abyss_cloister: { x: -640, labelEn: 'Nether Cloister Seal', labelAr: 'ختم الدير السفلي' },
+  abyss_vault: { x: -640, labelEn: 'Shattered Choir Gate', labelAr: 'بوابة الجوقة المحطمة' },
+  crown_steps: { x: 625, labelEn: 'Oathbreakers Landing', labelAr: 'مربط حراس القسم' },
+  crown_bridge: { x: -640, labelEn: 'Eclipsed Throne Bridge', labelAr: 'جسر العرش المكسوف' },
+};
 
 // Default room bounds for 2D side-scrolling rooms (overridden per RoomDef)
 const ARENA_LEFT = -560;
@@ -1595,7 +1622,7 @@ export class SoulsEngine {
       }
     }
     if (this.player) {
-      const skinBonus = getSkinBonusMultipliers(save.equippedSkin);
+      const skinBonus = getSkinBonusMultipliers(save.equippedSkin, save.starterStage ?? 1);
       const nextMaxHp = getPlayerMaxHp(save.stats) + getLevelBonusHp(save.level) + skinBonus.hpBonus;
       const nextMaxStam = getPlayerMaxStamina(save.stats) + getLevelBonusStamina(save.level) + skinBonus.staminaBonus;
       const nextMaxFlasks = getPlayerMaxFlasks(save.stats, save.activePerks);
@@ -1675,8 +1702,13 @@ export class SoulsEngine {
       this.player.guarding = false;
       this.player.isSprinting = false;
       this.player.parryActiveTimer = 0;
+      this.player.attackLockoutTimer = 0;
+      this.player.staminaExhaustTimer = 0;
       if (this.player.state !== 'dead') {
         this.player.crouching = false;
+        this.player.crawlPhase = 'none';
+        this.player.crawlPhaseTimer = 0;
+        this.player.crawlBlend = 0;
         this.player.h = PLAYER_STAND_H;
       }
     }
@@ -1754,7 +1786,7 @@ export class SoulsEngine {
     const lvlDmg = getLevelBonusDamageMult(this.save.level);
     const nailDmg = getNailForgeDamageMult(this.save.nailLevel);
     const charmDmg = this.hasCharm('fragile_strength') ? 1.35 : 1;
-    const skinDmg = getSkinBonusMultipliers(this.save.equippedSkin).damageMult;
+    const skinDmg = getSkinBonusMultipliers(this.save.equippedSkin, this.save.starterStage ?? 1).damageMult;
     return perkDmg * buffDmg * lvlDmg * nailDmg * charmDmg * skinDmg;
   }
 
@@ -1812,6 +1844,33 @@ export class SoulsEngine {
     this.lastTs = performance.now();
     this.transitionState = 'in';
     this.transitionFade = 1;
+    soundEngine.playShrineRest();
+    this.emitHud();
+    if (this.rafId === null) {
+      this.rafId = requestAnimationFrame(this.loop);
+    }
+  }
+
+  public restoreAtCheckpoint(save: SaveData, roomId: string, checkpointX: number): void {
+    this.bossRushActive = false;
+    this.deathLifecycle = 'respawning';
+    this.deathFrameRendered = false;
+    this.deathRenderDirty = false;
+    this.worldMode = true;
+    this.save = save;
+    this.relic = save.equippedRelic;
+    this.resetWorldCombatState();
+    this.clearAllInputs();
+    const room = getRoomById(roomId);
+    const spawnX = clamp(checkpointX, room.left + 84, room.right - 84);
+    this.initPlayer(room);
+    this.loadRoom(room.id, spawnX, GROUND_Y, true);
+    this.deathLifecycle = 'alive';
+    this.paused = false;
+    this.running = true;
+    this.lastTs = performance.now();
+    this.transitionState = 'in';
+    this.transitionFade = 0.9;
     soundEngine.playShrineRest();
     this.emitHud();
     if (this.rafId === null) {
@@ -2171,6 +2230,19 @@ export class SoulsEngine {
       return;
     }
 
+    if (action === 'attack' || action === 'heavy') {
+      const p = this.player;
+      if (p.attackLockoutTimer > 0.085) {
+        return;
+      }
+      if (p.state === 'attack' && p.stateTimer < p.stateDuration * 0.72) {
+        return;
+      }
+      if (p.state === 'heavy' && p.stateTimer < p.stateDuration * 0.78) {
+        return;
+      }
+    }
+
     if (action === 'attack' && explicitSlashDir) {
       this.player.slashDir = explicitSlashDir;
     } else if (action === 'attack') {
@@ -2184,12 +2256,12 @@ export class SoulsEngine {
     }
 
     this.player.bufferedAction = action;
-    this.player.bufferTimer = 0.26;
+    this.player.bufferTimer = action === 'attack' || action === 'heavy' ? 0.14 : 0.22;
     this.tryConsumeBufferedAction();
   }
 
   private initPlayer(room: RoomDef): void {
-    const skinBonus = getSkinBonusMultipliers(this.save.equippedSkin);
+    const skinBonus = getSkinBonusMultipliers(this.save.equippedSkin, this.save.starterStage ?? 1);
     const maxHp = getPlayerMaxHp(this.save.stats) + getLevelBonusHp(this.save.level) + skinBonus.hpBonus;
     const maxStamina = getPlayerMaxStamina(this.save.stats) + getLevelBonusStamina(this.save.level) + skinBonus.staminaBonus;
     const maxFlasks = getPlayerMaxFlasks(this.save.stats, this.save.activePerks);
@@ -2214,6 +2286,9 @@ export class SoulsEngine {
       squashY: 1,
       runCycle: 0,
       crouching: false,
+      crawlPhase: 'none',
+      crawlPhaseTimer: 0,
+      crawlBlend: 0,
       crawlCycle: 0,
       slideDir: 1,
       slideCooldown: 0,
@@ -2229,11 +2304,13 @@ export class SoulsEngine {
       maxStamina,
       staminaTrail: maxStamina,
       staminaRegenDelay: 0,
+      staminaExhaustTimer: 0,
       flasks: maxFlasks,
       maxFlasks,
       state: 'idle',
       stateTimer: 0,
       stateDuration: 0,
+      attackLockoutTimer: 0,
       slashDir: 'forward',
       comboStep: 0,
       comboResetTimer: 0,
@@ -2278,13 +2355,12 @@ export class SoulsEngine {
     this.trapPlateTimer.clear();
     this.playerSlopeAngle = 0;
 
-    // Seed smooth door animation states from persisted save
+    // Seed smooth door animation states from persisted save (keyed by doorId ?? exitId for all exits)
     this.doorAnim.clear();
     const openedDoors = this.save.openedDoors ?? [];
     for (const ex of room.exits) {
-      if (ex.doorId) {
-        this.doorAnim.set(ex.doorId, openedDoors.includes(ex.doorId) ? 1 : 0);
-      }
+      const animKey = ex.doorId ?? ex.id;
+      this.doorAnim.set(animKey, ex.doorId && openedDoors.includes(ex.doorId) ? 1 : 0);
     }
 
     // Spread braziers gracefully across widened corridor widths
@@ -2333,7 +2409,7 @@ export class SoulsEngine {
         tier: e.tier,
         elite: Boolean(e.elite),
         x: e.x,
-        y: isFlying ? e.y : GROUND_Y,
+        y: isFlying ? e.y : this.getGroundHeightAt(e.x).y,
         homeX: e.x,
         homeY: e.y,
         patrolSpan: e.patrolSpan,
@@ -2341,6 +2417,9 @@ export class SoulsEngine {
         vy: 0,
         w,
         h,
+        baseH: h,
+        isCrawling: false,
+        crawlWaitTimer: 0,
         facingDir: -1,
         hp: maxHp,
         maxHp,
@@ -2366,7 +2445,7 @@ export class SoulsEngine {
       id: pr.id,
       kind: pr.kind,
       x: pr.x,
-      y: pr.y,
+      y: Math.abs(pr.y) < 4 ? this.getGroundHeightAt(pr.x).y : pr.y,
       w: pr.kind === 'crate' ? 34 : pr.kind === 'reliquary' ? 28 : 24,
       h: pr.kind === 'candelabra' ? 46 : pr.kind === 'reliquary' ? 38 : 30,
       broken: false,
@@ -2381,6 +2460,7 @@ export class SoulsEngine {
 
     this.resourcePickups = room.resources.map((rn) => ({
       ...rn,
+      y: Math.abs(rn.y) < 4 ? this.getGroundHeightAt(rn.x).y : rn.y,
       collected: this.save.collectedNodes.includes(rn.id),
     }));
     this.roomChests = getChestsInRoom(room.id);
@@ -2392,6 +2472,10 @@ export class SoulsEngine {
         (sp.kind === 'charm' && sp.charmId ? this.save.unlockedCharms.includes(sp.charmId) : false),
     }));
     this.playerProjectiles = [];
+    this.hazards = [];
+    this.shockRings = [];
+    this.dmgNumbers = [];
+    this.afterimages = [];
 
     this.hitRemoteHazardIds.clear();
     this.remotePoolCooldowns.clear();
@@ -2482,10 +2566,10 @@ export class SoulsEngine {
     this.interactPrompt = null;
     this.seedAmbientAsh();
 
-    // Instant camera snap on room load
+    // Instant camera snap on room load using shared edge-padding clamp
     this.camZoom = this.computeTargetZoom();
-    this.camX = this.computeDesiredCamX();
-    this.camY = this.isLandscapeCompact() ? -152 : -145;
+    this.camX = this.clampCamX(this.computeDesiredCamX(), this.camZoom);
+    this.camY = this.isLandscapeCompact() ? -156 : -148;
 
     if (!silent) {
       const newlyDiscovered = !this.save.discoveredRooms.includes(room.id);
@@ -2533,7 +2617,29 @@ export class SoulsEngine {
       maxDaze: Math.round(135 + (def.tier - 1) * 28),
       faintTimer: 0,
       faintCount: 0,
+      parryPunishTimer: 0,
     };
+  }
+
+  private getCameraEdgePadWorld(isBossSide = false): number {
+    // Shared horizontal margin guaranteeing full side-door arch, pilasters, seals, and boss braziers never crop at screen edges
+    const base = this.isLandscapeCompact() ? 156 : 138;
+    return base + (isBossSide ? 44 : 0);
+  }
+
+  private clampCamX(desiredX: number, zoom = this.camZoom): number {
+    const halfViewW = (this.viewW * 0.5) / Math.max(0.25, zoom);
+    const leftHasBoss = this.currentRoom.exits.some(
+      (e) => e.side === 'left' && Boolean(getRoomById(e.toRoomId)?.bossId)
+    );
+    const rightHasBoss = this.currentRoom.exits.some(
+      (e) => e.side === 'right' && Boolean(getRoomById(e.toRoomId)?.bossId)
+    );
+    const minCamX = this.roomLeft - this.getCameraEdgePadWorld(leftHasBoss) + halfViewW;
+    const maxCamX = this.roomRight + this.getCameraEdgePadWorld(rightHasBoss) - halfViewW;
+    return minCamX > maxCamX
+      ? (this.roomLeft + this.roomRight) * 0.5
+      : clamp(desiredX, minCamX, maxCamX);
   }
 
   private computeDesiredCamX(): number {
@@ -2546,7 +2652,7 @@ export class SoulsEngine {
   private setupEncounter(bossId: BossId): void {
     const def = getBossById(bossId);
     this.platforms = buildPlatforms(def.arenaTheme);
-    const skinBonus = getSkinBonusMultipliers(this.save.equippedSkin);
+    const skinBonus = getSkinBonusMultipliers(this.save.equippedSkin, this.save.starterStage ?? 1);
     const maxHp = getPlayerMaxHp(this.save.stats) + getLevelBonusHp(this.save.level) + skinBonus.hpBonus;
     const maxStamina = getPlayerMaxStamina(this.save.stats) + getLevelBonusStamina(this.save.level) + skinBonus.staminaBonus;
     const maxFlasks = getPlayerMaxFlasks(this.save.stats);
@@ -2572,6 +2678,9 @@ export class SoulsEngine {
       squashY: 1,
       runCycle: 0,
       crouching: false,
+      crawlPhase: 'none',
+      crawlPhaseTimer: 0,
+      crawlBlend: 0,
       crawlCycle: 0,
       slideDir: 1,
       slideCooldown: 0,
@@ -2587,11 +2696,13 @@ export class SoulsEngine {
       maxStamina,
       staminaTrail: maxStamina,
       staminaRegenDelay: 0,
+      staminaExhaustTimer: 0,
       flasks: maxFlasks,
       maxFlasks,
       state: 'idle',
       stateTimer: 0,
       stateDuration: 0,
+      attackLockoutTimer: 0,
       slashDir: 'forward',
       comboStep: 0,
       comboResetTimer: 0,
@@ -2647,6 +2758,7 @@ export class SoulsEngine {
       maxDaze: Math.round(135 + (def.tier - 1) * 28),
       faintTimer: 0,
       faintCount: 0,
+      parryPunishTimer: 0,
     };
 
     this.particles = [];
@@ -2725,9 +2837,9 @@ export class SoulsEngine {
       1180
     );
     const zoomByW = this.viewW / minSpanW;
-    const zoomByH = this.viewH / (landscapeCompact ? 590 : 540);
-    // Keep spacious framing on portrait mobile, landscape mobile, and widescreen desktop
-    const baseZoom = clamp(Math.min(zoomByW * 1.08, zoomByH), 0.48, 1.18);
+    const zoomByH = this.viewH / (landscapeCompact ? 625 : 565);
+    // Keep spacious framing on portrait mobile, landscape mobile, and widescreen desktop (full arch + crest clearance)
+    const baseZoom = clamp(Math.min(zoomByW * 1.04, zoomByH), 0.48, 1.14);
     if (this.deathLifecycle === 'dying' || this.deathLifecycle === 'dead') {
       if (this.getGraphicsQuality() === 'low') return baseZoom;
       return clamp(baseZoom + this.deathCamZoomBoost, 0.48, 1.32);
@@ -2837,9 +2949,11 @@ export class SoulsEngine {
 
   private addShake(mag: number, duration: number, dirX = 0, dirY = 0): void {
     const gq = this.getGraphicsQuality();
-    const magMult = gq === 'low' ? 0.32 : gq === 'high' ? 1.15 : 1;
+    const magMult = gq === 'low' ? 0.32 : gq === 'high' ? 1.1 : 1;
     const durMult = gq === 'low' ? 0.55 : 1;
-    this.shakeMag = Math.max(this.shakeMag, mag * magMult);
+    // Clamp micro-shake so combat feels weighty and crisp without disorienting the camera
+    const clampedMag = Math.min(14, Math.max(0, mag * magMult));
+    this.shakeMag = Math.max(this.shakeMag, clampedMag);
     this.shakeTime = Math.max(this.shakeTime, duration * durMult);
     this.shakeDuration = Math.max(this.shakeDuration, duration * durMult);
     if (gq !== 'low' && (dirX !== 0 || dirY !== 0)) {
@@ -3125,16 +3239,28 @@ export class SoulsEngine {
     if (this.worldMode && !this.ended && this.deathLifecycle === 'alive') {
       this.updateTraps(dt);
       this.updateWorldPickups();
+      this.updateAutoCheckpoints();
       this.updateInteractPrompt();
-      // Smoothly animate swinging/sliding unlocked doors
+      // Smoothly animate swinging/sliding unlocked doors AND live co-op peer door transitions across all stages
       const openedDoors = this.save.openedDoors ?? [];
       for (const ex of this.currentRoom.exits) {
-        if (!ex.doorId) continue;
-        const target = openedDoors.includes(ex.doorId) ? 1 : 0;
-        const cur = this.doorAnim.get(ex.doorId) ?? target;
+        const animKey = ex.doorId ?? ex.id;
+        const cx = ex.x + ex.w * 0.5;
+        let peerOpening = false;
+        if (this.remotePeers.size > 0) {
+          for (const entry of this.remotePeers.values()) {
+            if (entry.state.action === 'door' && Math.abs(entry.renderX - cx) < ex.w * 0.5 + 88) {
+              peerOpening = true;
+              break;
+            }
+          }
+        }
+        const target = peerOpening || (ex.doorId && openedDoors.includes(ex.doorId)) ? 1 : 0;
+        const cur = this.doorAnim.get(animKey) ?? target;
         if (cur !== target) {
-          const next = target > cur ? Math.min(1, cur + dt * 2.15) : Math.max(0, cur - dt * 2.15);
-          this.doorAnim.set(ex.doorId, next);
+          const speed = target > cur ? 2.4 : 1.9;
+          const next = target > cur ? Math.min(1, cur + dt * speed) : Math.max(0, cur - dt * speed);
+          this.doorAnim.set(animKey, next);
         }
       }
       if (!this.bossActive && this.roomExitCooldown <= 0) {
@@ -3142,33 +3268,53 @@ export class SoulsEngine {
       }
     }
 
-    // Camera framing smoothly across single-screen and multi-screen rooms (with cinematic boss intro framing)
+    // Camera framing smoothly across single-screen and multi-screen rooms (with film-grade boss intro choreography)
     const introFrac = this.bossIntroActive
       ? clamp(this.bossIntroTimer / Math.max(0.1, this.bossIntroDuration), 0, 1)
       : 0;
+    const introStyle = this.boss.def.introStyle;
+    const bossFocusWeight =
+      introStyle === 'throne_ascent' || introStyle === 'zenith_throne_eclipse'
+        ? 0.86 - introFrac * 0.14
+        : introStyle === 'feast_devour'
+          ? 0.78 + Math.sin(introFrac * Math.PI) * 0.12
+          : introStyle === 'shadow_blink'
+            ? 0.58 + Math.cos(introFrac * Math.PI * 3) * 0.08
+            : 0.72;
     const midX = this.bossIntroActive && !this.boss.dead
-      ? this.player.x * 0.35 + this.boss.x * 0.65
+      ? this.player.x * (1 - bossFocusWeight) + this.boss.x * bossFocusWeight
       : this.computeDesiredCamX();
+    const introVertLift =
+      introStyle === 'throne_ascent' || introStyle === 'zenith_throne_eclipse'
+        ? -48 * (1 - introFrac * 0.45)
+        : introStyle === 'starscourge_gravity' || introStyle === 'meteor_crater'
+          ? -38 * (1 - introFrac)
+          : introStyle === 'feast_devour'
+            ? 14 * (1 - introFrac)
+            : -24;
     const midY =
       this.bossActive && !this.boss.dead
         ? this.bossIntroActive
-          ? this.boss.y - this.boss.h * 0.56 - 24
+          ? this.boss.y - this.boss.h * 0.6 + introVertLift
           : (this.player.y - 45) * 0.58 + (this.boss.y - this.boss.h * 0.45) * 0.42 - 38
         : this.player.y - 125;
     const baseZoom = this.computeTargetZoom();
+    const introZoomPeak =
+      introStyle === 'feast_devour' || introStyle === 'zenith_throne_eclipse' || introStyle === 'scarlet_duelist_bloom'
+        ? 0.14
+        : introStyle === 'starscourge_gravity' || introStyle === 'throne_ascent'
+          ? 0.11
+          : 0.09;
     const targetZoom = this.bossIntroActive
-      ? baseZoom + Math.sin(introFrac * Math.PI) * 0.08
+      ? baseZoom + Math.sin(introFrac * Math.PI) * introZoomPeak
       : baseZoom;
     this.camZoom += (targetZoom - this.camZoom) * Math.min(1, dt * 4.5);
 
-    const halfViewW = (this.viewW * 0.5) / this.camZoom;
-    const minCamX = this.roomLeft - 42 + halfViewW;
-    const maxCamX = this.roomRight + 42 - halfViewW;
-    const clampedCamX = minCamX > maxCamX ? (this.roomLeft + this.roomRight) * 0.5 : clamp(midX, minCamX, maxCamX);
+    const clampedCamX = this.clampCamX(midX, this.camZoom);
     const landscapeCompact = this.isLandscapeCompact();
     const clampedCamY = landscapeCompact
-      ? clamp(midY, -230, -142)
-      : clamp(midY, -270, -108);
+      ? clamp(midY, -242, -146)
+      : clamp(midY, -278, -112);
 
     this.camX += (clampedCamX - this.camX) * Math.min(1, dt * 6.5);
     this.camY += (clampedCamY - this.camY) * Math.min(1, dt * 5.2);
@@ -3379,21 +3525,33 @@ export class SoulsEngine {
     if (!p.bufferedAction || p.state === 'dead' || this.ended) return;
 
     const action = p.bufferedAction;
-    const canCancelRecovery =
-      (p.state === 'attack' && p.stateTimer >= p.stateDuration * 0.62) ||
-      (p.state === 'heavy' && p.stateTimer >= p.stateDuration * 0.7) ||
-      (p.state === 'parry' && p.stateTimer >= p.stateDuration * 0.72);
+    const isDefensiveAction = action === 'roll' || action === 'parry';
+    const canLateDefensiveCancel =
+      isDefensiveAction &&
+      p.attackHitApplied &&
+      ((p.state === 'attack' && p.stateTimer >= p.stateDuration * 0.78) ||
+        (p.state === 'heavy' && p.stateTimer >= p.stateDuration * 0.82));
+    const canParryFinishCancel = p.state === 'parry' && p.stateTimer >= p.stateDuration * 0.72;
 
-    const canAct = p.state === 'idle' || canCancelRecovery;
+    const canAct = p.state === 'idle' || canLateDefensiveCancel || canParryFinishCancel;
     if (!canAct) return;
 
+    if ((action === 'attack' || action === 'heavy') && p.attackLockoutTimer > 0) {
+      return;
+    }
+
     if (action === 'roll') {
-      if (p.crouching || this.isCeilingBlockingStand()) {
-        if (p.slideCooldown <= 0 && p.stamina >= 8) {
-          this.startSlide();
+      // Completely decoupled from Crawl/Slide: Dash stands up cleanly if ceiling permits
+      if (p.crouching || p.crawlBlend > 0.05) {
+        if (this.isCeilingBlockingStand()) {
           p.bufferedAction = null;
+          return;
         }
-        return;
+        p.crouching = false;
+        p.crawlPhase = 'none';
+        p.crawlPhaseTimer = 0;
+        p.crawlBlend = 0;
+        p.h = PLAYER_STAND_H;
       }
       const isAirborne = !p.grounded && p.coyoteTimer <= 0;
       if (isAirborne && (!this.hasAbility('air_dash') || !p.airDashAvailable)) {
@@ -3449,7 +3607,12 @@ export class SoulsEngine {
 
   private spendStamina(amount: number): void {
     this.player.stamina = Math.max(0, this.player.stamina - amount);
-    this.player.staminaRegenDelay = this.player.stamina <= 0.1 ? 0.88 : 0.44;
+    if (this.player.stamina <= 4) {
+      this.player.staminaExhaustTimer = 0.74;
+      this.player.staminaRegenDelay = 1.04;
+    } else {
+      this.player.staminaRegenDelay = 0.46;
+    }
   }
 
   private isHeadbuttOnly(): boolean {
@@ -3475,7 +3638,7 @@ export class SoulsEngine {
       this.knuckleCounterTimer = 0;
     }
 
-    const swordTraits = getSwordTraits(this.save.equippedSwordSkin);
+    const swordTraits = getSwordTraits(this.save.equippedSwordSkin, this.save.starterSwordStage ?? 1);
     const usesSword = !isBoxer && !isAdem && !isAnwar;
     this.spendStamina(
       counterJab
@@ -3607,7 +3770,7 @@ export class SoulsEngine {
       return;
     }
 
-    const heavySwordTraits = getSwordTraits(this.save.equippedSwordSkin);
+    const heavySwordTraits = getSwordTraits(this.save.equippedSwordSkin, this.save.starterSwordStage ?? 1);
     const heavyUsesSword = !isBoxer && !isAnwar;
     this.spendStamina(isBoxer ? 22 : isAnwar ? 24 : heavySwordTraits.heavyStaminaCost);
     p.comboStep = 0;
@@ -3668,6 +3831,9 @@ export class SoulsEngine {
     p.vy = 940;
     p.iframeTimer = Math.max(p.iframeTimer, 0.28);
     p.crouching = false;
+    p.crawlPhase = 'none';
+    p.crawlPhaseTimer = 0;
+    p.crawlBlend = 0;
     p.h = PLAYER_STAND_H;
     p.squashX = 0.78;
     p.squashY = 1.34;
@@ -3709,6 +3875,11 @@ export class SoulsEngine {
     const p = this.player;
     const dashCost = this.hasSkill('shadow_step') ? 9 : 18;
     this.spendStamina(dashCost);
+    p.crouching = false;
+    p.crawlPhase = 'none';
+    p.crawlPhaseTimer = 0;
+    p.crawlBlend = 0;
+    p.h = PLAYER_STAND_H;
     if (!p.grounded && p.coyoteTimer <= 0) {
       p.airDashAvailable = false;
     }
@@ -3748,6 +3919,9 @@ export class SoulsEngine {
     p.vy = 980;
     p.iframeTimer = Math.max(p.iframeTimer, 0.36);
     p.crouching = false;
+    p.crawlPhase = 'none';
+    p.crawlPhaseTimer = 0;
+    p.crawlBlend = 0;
     p.h = PLAYER_STAND_H;
     p.squashX = 0.76;
     p.squashY = 1.32;
@@ -3893,6 +4067,9 @@ export class SoulsEngine {
     }
     p.facingDir = p.slideDir;
     p.crouching = true;
+    p.crawlPhase = 'crawling';
+    p.crawlPhaseTimer = 0;
+    p.crawlBlend = 1;
     p.h = PLAYER_CROUCH_H;
     p.state = 'slide';
     p.stateTimer = 0;
@@ -3927,7 +4104,7 @@ export class SoulsEngine {
     p.state = 'parry';
     p.stateTimer = 0;
     p.stateDuration = 0.36;
-    const skinParry = getSkinBonusMultipliers(this.save.equippedSkin).parryBonusSec;
+    const skinParry = getSkinBonusMultipliers(this.save.equippedSkin, this.save.starterStage ?? 1).parryBonusSec;
     const windowBonus =
       (this.relic === 'wardens_iron' ? 0.09 : 0) + (isAnwar ? 0.05 : 0) + skinParry;
     const diff = getDifficultyConfig(this.save.difficulty);
@@ -3995,6 +4172,8 @@ export class SoulsEngine {
     }
     if (p.iframeTimer > 0) p.iframeTimer = Math.max(0, p.iframeTimer - dt);
     if (p.parryActiveTimer > 0) p.parryActiveTimer = Math.max(0, p.parryActiveTimer - dt);
+    if (p.attackLockoutTimer > 0) p.attackLockoutTimer = Math.max(0, p.attackLockoutTimer - dt);
+    if (p.staminaExhaustTimer > 0) p.staminaExhaustTimer = Math.max(0, p.staminaExhaustTimer - dt);
     if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
     if (p.slideCooldown > 0) p.slideCooldown = Math.max(0, p.slideCooldown - dt);
     if (p.dropThroughTimer > 0) p.dropThroughTimer = Math.max(0, p.dropThroughTimer - dt);
@@ -4014,6 +4193,9 @@ export class SoulsEngine {
     if (p.state === 'dead' || this.deathLifecycle === 'dying' || this.deathLifecycle === 'dead') {
       p.state = 'dead';
       p.crouching = false;
+      p.crawlPhase = 'none';
+      p.crawlPhaseTimer = 0;
+      p.crawlBlend = 0;
       p.guarding = false;
       p.bufferedAction = null;
       p.h = PLAYER_STAND_H;
@@ -4046,22 +4228,79 @@ export class SoulsEngine {
       return;
     }
 
+    // Dedicated 3-phase Knee-Drop Crawl choreography: Entry -> Steady Crawl -> Knee-to-Stand Exit
     const wantsCrawl =
       p.grounded &&
-      (Boolean(this.input.crawlHeld) ||
-        (this.input.moveY > 0.62 && p.y >= GROUND_Y - 2));
+      p.state === 'idle' &&
+      !this.input.sprintHeld &&
+      (Boolean(this.input.crawlHeld) || (this.input.moveY > 0.62 && p.y >= GROUND_Y - 2));
     const blockedAbove = this.isCeilingBlockingStand();
-    p.crouching = p.state === 'slide' || wantsCrawl || (p.crouching && blockedAbove);
-    p.h = p.crouching ? PLAYER_CROUCH_H : PLAYER_STAND_H;
+    if (p.state === 'slide') {
+      p.crawlPhase = 'crawling';
+      p.crawlPhaseTimer = 0;
+      p.crawlBlend = 1;
+      p.crouching = true;
+    } else if (wantsCrawl || (p.crouching && blockedAbove)) {
+      if (p.crawlPhase === 'none' || p.crawlPhase === 'exiting') {
+        p.crawlPhase = 'entering';
+        p.crawlPhaseTimer = 0;
+        this.spawnDust(p.x, p.y - 2, 5, '#bfb3a3');
+        soundEngine.playLand();
+      }
+      if (p.crawlPhase === 'entering') {
+        p.crawlPhaseTimer += dt;
+        p.crawlBlend = Math.min(1, p.crawlBlend + dt / 0.16);
+        if (p.crawlBlend >= 0.999) {
+          p.crawlBlend = 1;
+          p.crawlPhase = 'crawling';
+          p.crawlPhaseTimer = 0;
+        }
+      } else {
+        p.crawlBlend = 1;
+      }
+      p.crouching = true;
+    } else if (p.crawlBlend > 0.001) {
+      if (p.crawlPhase !== 'exiting') {
+        p.crawlPhase = 'exiting';
+        p.crawlPhaseTimer = 0;
+      }
+      p.crawlPhaseTimer += dt;
+      p.crawlBlend = Math.max(0, p.crawlBlend - dt / 0.16);
+      if (p.crawlBlend <= 0.001) {
+        p.crawlBlend = 0;
+        p.crawlPhase = 'none';
+        p.crawlPhaseTimer = 0;
+        p.crouching = false;
+      } else {
+        p.crouching = true;
+      }
+    } else {
+      p.crawlPhase = 'none';
+      p.crawlPhaseTimer = 0;
+      p.crawlBlend = 0;
+      p.crouching = false;
+    }
+    p.h = Math.round(PLAYER_STAND_H - (PLAYER_STAND_H - PLAYER_CROUCH_H) * p.crawlBlend);
 
     p.guarding = this.input.guardHeld && p.state === 'idle' && !p.crouching && p.stamina > 8;
 
-    const wantsSprint = Boolean(this.input.sprintHeld) && !p.crouching && !p.guarding && p.grounded && Math.abs(this.input.moveX) > 0.08 && p.stamina > 4;
+    const wantsSprint =
+      Boolean(this.input.sprintHeld) &&
+      !p.crouching &&
+      !p.guarding &&
+      p.grounded &&
+      Math.abs(this.input.moveX) > 0.08 &&
+      p.stamina > 4 &&
+      p.staminaExhaustTimer <= 0;
     p.isSprinting = wantsSprint;
 
     if (p.isSprinting) {
       p.stamina = Math.max(0, p.stamina - 12 * dt);
       p.staminaRegenDelay = Math.max(p.staminaRegenDelay, 0.35);
+      if (p.stamina <= 2) {
+        p.staminaExhaustTimer = 0.64;
+        p.staminaRegenDelay = 0.92;
+      }
       p.swordSheathT = Math.min(1, p.swordSheathT + dt * 5.2);
     } else if (p.state === 'attack' || p.state === 'heavy' || p.state === 'riposte' || p.guarding || p.parryActiveTimer > 0) {
       p.swordSheathT = Math.max(0, p.swordSheathT - dt * 16);
@@ -4072,7 +4311,8 @@ export class SoulsEngine {
     if (p.staminaRegenDelay > 0) {
       p.staminaRegenDelay -= dt;
     } else if (p.state === 'idle' || p.state === 'heal') {
-      const rate = getPlayerStaminaRegen(this.save.stats) * (p.guarding ? 0.35 : 1);
+      const exhaustRegenMult = p.staminaExhaustTimer > 0 ? 0.55 : 1;
+      const rate = getPlayerStaminaRegen(this.save.stats) * (p.guarding ? 0.35 : 1) * exhaustRegenMult;
       p.stamina = Math.min(p.maxStamina, p.stamina + rate * dt);
     }
 
@@ -4087,15 +4327,18 @@ export class SoulsEngine {
     this.tryConsumeJump();
 
     if (p.state === 'idle') {
-      const skinSpeed = getSkinBonusMultipliers(this.save.equippedSkin).speedMult;
+      const skinSpeed = getSkinBonusMultipliers(this.save.equippedSkin, this.save.starterStage ?? 1).speedMult;
+      const exhaustSpeedMult = p.staminaExhaustTimer > 0 ? 0.84 : 1;
+      const crawlTransitionDrag =
+        p.crawlPhase === 'entering' || p.crawlPhase === 'exiting' ? 0.72 : 1;
       const baseTarget = p.crouching
-        ? CRAWL_SPEED
+        ? CRAWL_SPEED * crawlTransitionDrag
         : p.guarding
           ? RUN_SPEED * 0.45
           : p.isSprinting
             ? SPRINT_SPEED
             : RUN_SPEED;
-      const targetSpeed = baseTarget * skinSpeed;
+      const targetSpeed = baseTarget * skinSpeed * exhaustSpeedMult;
       if (p.wallJumpLockTimer <= 0) {
         if (Math.abs(this.input.moveX) > 0.08) {
           const desiredVx = clamp(this.input.moveX, -1, 1) * targetSpeed;
@@ -4209,9 +4452,10 @@ export class SoulsEngine {
         p.vx += (this.input.moveX * RUN_SPEED * 0.85 - p.vx) * Math.min(1, dt * 8);
       }
       const isSwordStyle = !this.isHeadbuttOnly() && !this.isKickGas() && !this.isBoxing();
+      const exhaustMul = p.staminaExhaustTimer > 0 ? 1.15 : 1;
       const lightHitTime = isSwordStyle
-        ? getSwordTraits(this.save.equippedSwordSkin).lightWindupSec
-        : 0.055;
+        ? getSwordTraits(this.save.equippedSwordSkin, this.save.starterSwordStage ?? 1).lightWindupSec * exhaustMul
+        : 0.068;
       if (!p.attackHitApplied && p.stateTimer >= lightHitTime) {
         p.attackHitApplied = true;
         if (isSwordStyle) {
@@ -4221,18 +4465,20 @@ export class SoulsEngine {
         }
         this.executePlayerSlash();
       }
-      // Allow crisp parry/dodge cancel during late recovery frames after hit lands
-      const cancelUnlock = isSwordStyle ? p.stateDuration * 0.62 : 0;
+      // Strict anti-spam lockout: only allow late defensive cancel (roll/parry) near end of follow-through
       if (p.stateTimer >= p.stateDuration) {
         p.state = 'idle';
         p.stateTimer = 0;
+        p.attackLockoutTimer =
+          (isSwordStyle ? 0.115 : 0.055) * (p.staminaExhaustTimer > 0 ? 1.35 : 1);
       }
       if (
-        !isSwordStyle ||
-        p.stateTimer >= cancelUnlock ||
-        (p.attackHitApplied &&
-          (p.bufferedAction === 'roll' || p.bufferedAction === 'parry' || p.bufferedAction === 'slide'))
+        p.attackHitApplied &&
+        p.stateTimer >= p.stateDuration * 0.78 &&
+        (p.bufferedAction === 'roll' || p.bufferedAction === 'parry')
       ) {
+        this.tryConsumeBufferedAction();
+      } else if (p.state === 'idle' && p.attackLockoutTimer <= 0) {
         this.tryConsumeBufferedAction();
       }
     } else if (p.state === 'heavy') {
@@ -4466,8 +4712,10 @@ export class SoulsEngine {
         }
         this.tryConsumeBufferedAction();
       } else {
-        const st = getSwordTraits(this.save.equippedSwordSkin);
-        const heavyHitTime = st.heavyWindupSec;
+        const swordTier = this.save.starterSwordStage ?? 1;
+        const st = getSwordTraits(this.save.equippedSwordSkin, swordTier);
+        const exhaustMul = p.staminaExhaustTimer > 0 ? 1.15 : 1;
+        const heavyHitTime = st.heavyWindupSec * exhaustMul;
         if (p.stateTimer < heavyHitTime) {
           p.vx *= Math.pow(0.02, dt);
         } else {
@@ -4484,6 +4732,7 @@ export class SoulsEngine {
           const reach = Math.round(136 * reachMult);
           const hx = p.facingDir === 1 ? p.x - 10 : p.x + 10 - reach;
           const hy = p.y - p.h - 24;
+          const isEclipseT2Plus = this.save.equippedSwordSkin === 'eclipse_greatsword' && swordTier >= 2;
           // Committed heavy step-in lunge + arc trail
           p.vx = p.facingDir * 355;
           p.squashX = 1.38;
@@ -4494,11 +4743,12 @@ export class SoulsEngine {
             y: p.y - p.h * 0.52,
             facingDir: p.facingDir,
             dir: 'heavy',
-            radius: Math.round(96 * reachMult),
+            radius: Math.round((isEclipseT2Plus ? 104 : 96) * reachMult),
             life: 0.28,
             maxLife: 0.28,
             color: sword.arcColor,
-            coreColor: sword.coreColor,
+            coreColor: swordTier >= 3 && this.save.equippedSwordSkin === 'eclipse_greatsword' ? '#e0f2fe' : sword.coreColor,
+            tier: this.save.equippedSwordSkin === 'eclipse_greatsword' ? swordTier : 1,
           });
           const hitHeavy = this.checkPlayerRectHitBoss(
             hx,
@@ -4513,17 +4763,34 @@ export class SoulsEngine {
           if (hitHeavy) {
             this.hitstopTimer = Math.max(this.hitstopTimer, st.heavyHitstopSec);
             this.addShake(st.impactShake, 0.24, p.facingDir, 0);
-            this.spawnSparks(p.x + p.facingDir * 56, p.y - p.h * 0.52, 22, sword.sparkColor, 110, 320, 95);
-            this.spawnShockRing(p.x + p.facingDir * 56, p.y - p.h * 0.52, 92, sword.arcColor, 4.8, 0.24);
+            this.spawnSparks(
+              p.x + p.facingDir * 56,
+              p.y - p.h * 0.52,
+              isEclipseT2Plus ? 26 + swordTier * 4 : 22,
+              sword.sparkColor,
+              110,
+              340,
+              95
+            );
+            this.spawnShockRing(
+              p.x + p.facingDir * 56,
+              p.y - p.h * 0.52,
+              isEclipseT2Plus ? 108 + swordTier * 8 : 92,
+              sword.arcColor,
+              isEclipseT2Plus ? 5.6 : 4.8,
+              0.26
+            );
           }
         }
         if (p.stateTimer >= p.stateDuration) {
           p.state = 'idle';
           p.stateTimer = 0;
+          p.attackLockoutTimer = 0.16 * (p.staminaExhaustTimer > 0 ? 1.35 : 1);
         }
         if (
-          p.stateTimer >= p.stateDuration * 0.72 ||
-          (p.attackHitApplied && (p.bufferedAction === 'roll' || p.bufferedAction === 'parry'))
+          p.attackHitApplied &&
+          p.stateTimer >= p.stateDuration * 0.82 &&
+          (p.bufferedAction === 'roll' || p.bufferedAction === 'parry')
         ) {
           this.tryConsumeBufferedAction();
         }
@@ -5028,8 +5295,11 @@ export class SoulsEngine {
       return;
     }
 
+    const swordTier = this.save.starterSwordStage ?? 1;
     const sword = getSwordSkin(this.save.equippedSwordSkin);
-    const st = getSwordTraits(this.save.equippedSwordSkin);
+    const st = getSwordTraits(this.save.equippedSwordSkin, swordTier);
+    const isEclipseBlade = this.save.equippedSwordSkin === 'eclipse_greatsword';
+    const tierCore = isEclipseBlade && swordTier >= 3 ? '#e0f2fe' : sword.coreColor;
     const reachMult = this.getSlashReachMult() * st.reachMult;
     const swordDmgMult = 1 + st.damagePct / 100;
     const dmg = (isCombo3 ? 96 : 66) * atkPow * swordDmgMult;
@@ -5047,13 +5317,22 @@ export class SoulsEngine {
         life: 0.22,
         maxLife: 0.22,
         color: sword.arcColor,
-        coreColor: sword.coreColor,
+        coreColor: tierCore,
+        tier: isEclipseBlade ? swordTier : 1,
       });
       const hitUp = this.checkPlayerRectHitBoss(p.x - boxW * 0.5, p.y - p.h - boxH + 4, boxW, boxH, dmg, postureDmg, isCombo3, false);
       if (hitUp) {
         this.hitstopTimer = Math.max(this.hitstopTimer, st.hitstopSec);
         this.addShake(st.impactShake * 0.65, 0.14, 0, -1);
-        this.spawnSparks(p.x + p.facingDir * 8, p.y - p.h - 24, 14, sword.sparkColor, 85, 250, -50);
+        this.spawnSparks(
+          p.x + p.facingDir * 8,
+          p.y - p.h - 24,
+          isEclipseBlade ? 12 + swordTier * 4 : 14,
+          sword.sparkColor,
+          85,
+          260,
+          -50
+        );
       }
     } else if (p.slashDir === 'down') {
       const boxW = Math.round(110 * reachMult);
@@ -5067,12 +5346,13 @@ export class SoulsEngine {
         life: 0.23,
         maxLife: 0.23,
         color: sword.arcColor,
-        coreColor: sword.coreColor,
+        coreColor: tierCore,
+        tier: isEclipseBlade ? swordTier : 1,
       });
       const hitBoss = this.checkPlayerRectHitBoss(p.x - boxW * 0.5, p.y - 12, boxW, boxH, dmg, postureDmg, false, true);
       if (hitBoss) {
         this.hitstopTimer = Math.max(this.hitstopTimer, st.hitstopSec);
-        this.spawnSparks(p.x, p.y + 8, 12, sword.sparkColor, 75, 210, 60);
+        this.spawnSparks(p.x, p.y + 8, isEclipseBlade ? 10 + swordTier * 3 : 12, sword.sparkColor, 75, 210, 60);
       } else {
         for (const h of this.hazards) {
           if (h.pogoable && h.warmup <= 0) {
@@ -5098,13 +5378,25 @@ export class SoulsEngine {
         life: isCombo3 ? 0.24 : 0.21,
         maxLife: isCombo3 ? 0.24 : 0.21,
         color: isCombo3 ? sword.sparkColor : sword.arcColor,
-        coreColor: sword.coreColor,
+        coreColor: tierCore,
+        tier: isEclipseBlade ? swordTier : 1,
       });
       const hitFwd = this.checkPlayerRectHitBoss(hx, hy, reach, p.h + 24, dmg, postureDmg, isCombo3, false);
       if (hitFwd) {
         this.hitstopTimer = Math.max(this.hitstopTimer, isCombo3 ? st.hitstopSec * 1.25 : st.hitstopSec);
         this.addShake(isCombo3 ? st.impactShake * 0.9 : st.impactShake * 0.58, 0.16, p.facingDir, 0);
-        this.spawnSparks(p.x + p.facingDir * 46, p.y - p.h * 0.52, isCombo3 ? 18 : 11, sword.sparkColor, 95, 290, 75);
+        this.spawnSparks(
+          p.x + p.facingDir * 46,
+          p.y - p.h * 0.52,
+          (isCombo3 ? 18 : 11) + (isEclipseBlade ? (swordTier - 1) * 4 : 0),
+          sword.sparkColor,
+          95,
+          290,
+          75
+        );
+        if (isEclipseBlade && (swordTier >= 3 || (swordTier >= 2 && isCombo3))) {
+          this.spawnShockRing(p.x + p.facingDir * 46, p.y - p.h * 0.52, 68 + swordTier * 10, sword.sparkColor, 3.6, 0.2);
+        }
         if (p.grounded) this.spawnDust(p.x - p.facingDir * 6, p.y - 2, 4, '#c7b8a3');
       }
     }
@@ -5521,13 +5813,22 @@ export class SoulsEngine {
     if (b.dead || this.bossIntroActive) return;
     const staggerMult = (b.staggerTimer > 0 || b.faintTimer > 0) && !labelOverride ? (b.faintTimer > 0 ? 1.35 : 1.25) : 1;
     const ripostePerk = labelOverride && this.save.activePerks.includes('iron_riposte') ? 1.32 : 1;
+    const parryPunishTriggered = !fromRemotePeer && !labelOverride && b.parryPunishTimer > 0 && rawDmg > 0;
+    const punishMult = parryPunishTriggered ? 1.42 : 1;
+    if (parryPunishTriggered) {
+      b.parryPunishTimer = 0;
+      const px = (this.player.x + b.x) * 0.5;
+      const py = b.y - b.h * 0.52;
+      this.spawnSparks(px, py, 24, '#7ce2ff', 130, 360, 100);
+      this.spawnShockRing(px, py, 104, '#fde047', 4.5, 0.25);
+    }
     const dmg =
       rawDmg <= 0
         ? 0
         : !fromRemotePeer && this.adminOneHitKill
-          ? Math.max(b.hp, Math.round(rawDmg * staggerMult * ripostePerk), 99999)
-          : Math.round(rawDmg * staggerMult * ripostePerk);
-    const postureAdd = Math.max(0, Math.round(rawPosture));
+          ? Math.max(b.hp, Math.round(rawDmg * staggerMult * ripostePerk * punishMult), 99999)
+          : Math.round(rawDmg * staggerMult * ripostePerk * punishMult);
+    const postureAdd = Math.max(0, Math.round(rawPosture + (parryPunishTriggered ? 16 : 0)));
 
     // Guest routes all damage/posture hits authoritatively to Host using a unique hitId
     if (this.coopRole === 'guest' && !fromRemotePeer && this.currentRoom) {
@@ -5629,6 +5930,9 @@ export class SoulsEngine {
         this.hitstopTimer = heavy ? 0.068 : 0.036;
         const knockX = b.x >= this.player.x ? 1 : -1;
         this.addShake(heavy ? 8.5 : 4.2, heavy ? 0.17 : 0.1, knockX, heavy ? 0.25 : 0);
+        if (heavy) {
+          triggerGamepadRumble(95, 0.35, 0.55);
+        }
       }
     }
 
@@ -5656,6 +5960,7 @@ export class SoulsEngine {
     soundEngine.playStagger();
     this.hitstopTimer = 0.088;
     this.addShake(11.5, 0.28, 0, 1);
+    triggerGamepadRumble(160, 0.45, 0.72);
     this.spawnShockRing(b.x, b.y - b.h * 0.45, 132, '#fbbf24', 6, 0.36);
     this.spawnSparks(b.x, b.y - b.h * 0.5, 32, '#fbbf24', 100, 310, 120);
     this.pushNote('note_staggered', 'amber');
@@ -5680,15 +5985,19 @@ export class SoulsEngine {
     b.vx = 0;
     this.hazards = [];
     soundEngine.playPhaseTransition();
-    this.addShake(13, 0.65);
-    this.flashScreen(b.def.accentHex, 0.25);
+    this.hitstopTimer = 0.095;
+    this.addShake(13, 0.55);
+    triggerGamepadRumble(240, 0.55, 0.85);
+    this.flashScreen(b.def.accentHex, 0.3);
+    this.spawnShockRing(b.x, b.y - b.h * 0.5, 220, b.def.accentHex, 7, 0.52);
+    this.spawnShockRing(b.x, b.y - b.h * 0.5, 145, '#fff6df', 4.5, 0.34);
     this.bossBanner = {
       kind: 'phase2',
       bossId: b.def.id,
       tone: b.def.arenaTheme === 'frost' ? 'silver' : 'crimson',
     };
     this.bossBannerTimer = 2.4;
-    this.spawnSparks(b.x, b.y - b.h * 0.5, 42, b.def.accentHex, 110, 360);
+    this.spawnSparks(b.x, b.y - b.h * 0.5, 48, b.def.accentHex, 120, 390);
     if (this.coopRole === 'host' && this.currentRoom) {
       this.coopCallbacks.onBossEvent?.({
         kind: 'boss_phase',
@@ -5704,12 +6013,22 @@ export class SoulsEngine {
     const b = this.boss;
     if (!b || b.dead) return;
     const def = b.def;
+    const style = def.introStyle ?? 'anvil_kneel';
     this.bossIntroActive = true;
     this.bossIntroTimer = 0;
     this.bossIntroApexPlayed = false;
     this.bossAntiCampTimer = 0;
+    // Flagship film-grade intros breathe longer for dramatic tension
     this.bossIntroDuration =
-      def.silhouette === 'golem' || def.silhouette === 'serpent' ? 2.35 : 2.1;
+      style === 'zenith_throne_eclipse' ||
+      style === 'starscourge_gravity' ||
+      style === 'scarlet_duelist_bloom' ||
+      style === 'serpent_coil' ||
+      style === 'feast_devour' ||
+      style === 'throne_ascent' ||
+      style === 'soul_harvest'
+        ? 3.1
+        : 2.55;
     b.attack = null;
     b.vx = 0;
     b.vy = 0;
@@ -5718,28 +6037,61 @@ export class SoulsEngine {
       this.bossBanner = null;
       this.bossBannerTimer = 0;
     }
-    if (def.silhouette === 'valkyrie') {
-      b.y = Math.max(this.roomCeilY + b.h + 18, GROUND_Y - 260);
-      this.spawnSparks(b.x, b.y - b.h * 0.6, 20, def.accentHex, 70, 210);
-      soundEngine.playPhaseTransition();
-    } else if (def.silhouette === 'golem') {
-      b.y = Math.max(this.roomCeilY + b.h + 24, GROUND_Y - 220);
-      soundEngine.playSwing(true);
-    } else if (def.silhouette === 'serpent') {
-      b.y = GROUND_Y + 60;
-      this.spawnSparks(b.x, GROUND_Y - 12, 22, def.particleColor, 60, 180);
-      soundEngine.playPhaseTransition();
-    } else if (def.silhouette === 'oracle' || def.silhouette === 'specter') {
-      this.spawnShockRing(b.x, b.y - b.h * 0.5, 130, def.accentHex, 4, 0.55);
-      soundEngine.playParryGlint();
-    } else if (def.silhouette === 'beast') {
-      b.squashX = 1.2;
-      b.squashY = 0.76;
-      this.spawnSparks(b.x, b.y - b.h * 0.65, 16, '#ef4444', 90, 240);
-      soundEngine.playBossSlam();
-    } else {
-      this.spawnShockRing(b.x, b.y - b.h * 0.45, 95, def.accentHex, 3, 0.45);
-      soundEngine.playPhaseTransition();
+
+    // Distinct opening staging & audio cue per unique introStyle
+    switch (style) {
+      case 'petal_descent':
+      case 'scarlet_duelist_bloom':
+        b.y = Math.max(this.roomCeilY + b.h + 18, GROUND_Y - (style === 'scarlet_duelist_bloom' ? 140 : 260));
+        this.spawnSparks(b.x, b.y - b.h * 0.6, 26, def.accentHex, 60, 200);
+        soundEngine.playPhaseTransition();
+        break;
+      case 'meteor_crater':
+      case 'starscourge_gravity':
+        b.y = Math.max(this.roomCeilY + b.h + 20, GROUND_Y - 290);
+        this.spawnShockRing(b.x, GROUND_Y - 6, 120, style === 'starscourge_gravity' ? '#a855f7' : def.accentHex, 4, 0.5);
+        soundEngine.playSwing(true);
+        break;
+      case 'serpent_coil':
+      case 'lava_geyser':
+        b.y = GROUND_Y + 75;
+        this.spawnSparks(b.x, GROUND_Y - 12, 30, '#ff6b2b', 75, 220);
+        soundEngine.playPhaseTransition();
+        break;
+      case 'feast_devour':
+        b.squashX = 1.24;
+        b.squashY = 0.7;
+        this.spawnSparks(b.x, GROUND_Y - 24, 20, '#b91c1c', 70, 200);
+        soundEngine.playBossSlam();
+        break;
+      case 'soul_harvest':
+      case 'wisp_coalesce':
+      case 'rime_chorus':
+      case 'eclipse_tear':
+      case 'seal_unbinding':
+        this.spawnShockRing(b.x, b.y - b.h * 0.55, 165, def.accentHex, 4, 0.6);
+        soundEngine.playParryGlint();
+        break;
+      case 'throne_ascent':
+      case 'zenith_throne_eclipse':
+        b.y = GROUND_Y;
+        b.squashY = 0.84;
+        this.spawnSparks(b.x, GROUND_Y - b.h * 0.5, 28, def.accentHex, 35, 130);
+        soundEngine.playPhaseTransition();
+        break;
+      case 'chain_shatter':
+      case 'monolith_crack':
+      case 'bell_toll':
+      case 'slag_forge':
+        b.squashX = 1.12;
+        b.squashY = 0.88;
+        this.spawnShockRing(b.x, b.y - b.h * 0.45, 110, def.accentHex, 3.5, 0.5);
+        soundEngine.playSwing(true);
+        break;
+      default:
+        this.spawnShockRing(b.x, b.y - b.h * 0.45, 100, def.accentHex, 3, 0.46);
+        soundEngine.playPhaseTransition();
+        break;
     }
   }
 
@@ -5768,6 +6120,7 @@ export class SoulsEngine {
     const b = this.boss;
     b.cloakPhase += dt * 3.5;
     if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt * 5);
+    if (b.parryPunishTimer > 0) b.parryPunishTimer = Math.max(0, b.parryPunishTimer - dt);
 
     if (b.dead) {
       b.deathTimer += dt;
@@ -5785,77 +6138,210 @@ export class SoulsEngine {
       return;
     }
 
-    // Unique per-silhouette cinematic boss entrance (player & boss safely invulnerable)
+    // Unique per-boss film-grade entrance sequence (30 non-repeating choreographies)
     if (this.bossIntroActive) {
       this.bossIntroTimer += dt;
       const p = clamp(this.bossIntroTimer / Math.max(0.1, this.bossIntroDuration), 0, 1);
+      const style = b.def.introStyle ?? 'anvil_kneel';
       const target = this.getPrimaryBossTarget();
-      b.facingDir = target.x >= b.x ? 1 : -1;
       const finalY = b.hoverOffset > 0 ? GROUND_Y - b.hoverOffset : GROUND_Y;
-      if (b.def.silhouette === 'valkyrie') {
-        const startY = Math.max(this.roomCeilY + b.h + 18, GROUND_Y - 260);
-        const eased = 1 - Math.pow(1 - Math.min(1, p * 1.15), 3);
-        b.y = startY + (finalY - startY) * eased;
-        if (!this.bossIntroApexPlayed && p > 0.65) {
-          this.bossIntroApexPlayed = true;
-          this.spawnShockRing(b.x, b.y - b.h * 0.5, 165, b.def.accentHex, 4.5, 0.45);
-          this.addShake(6, 0.22);
-          soundEngine.playParryGlint();
-        }
-      } else if (b.def.silhouette === 'golem') {
-        if (p < 0.42) {
-          const dropT = p / 0.42;
-          const startY = Math.max(this.roomCeilY + b.h + 24, GROUND_Y - 220);
-          b.y = startY + (finalY - startY) * (dropT * dropT);
-        } else {
-          b.y = finalY;
-          if (!this.bossIntroApexPlayed) {
+
+      // Facing direction turns dramatically mid-intro for feast/throne/forge styles
+      if (style === 'feast_devour' && p < 0.56) {
+        b.facingDir = target.x >= b.x ? -1 : 1;
+      } else {
+        b.facingDir = target.x >= b.x ? 1 : -1;
+      }
+
+      switch (style) {
+        case 'petal_descent':
+        case 'scarlet_duelist_bloom': {
+          const startY = Math.max(this.roomCeilY + b.h + 18, GROUND_Y - (style === 'scarlet_duelist_bloom' ? 140 : 260));
+          const eased = 1 - Math.pow(1 - Math.min(1, p * 1.15), 3);
+          b.y = startY + (finalY - startY) * eased;
+          if (Math.random() < dt * 22) {
+            this.spawnSparks(
+              b.x + (Math.random() - 0.5) * 140,
+              b.y - Math.random() * b.h * 1.3,
+              1,
+              style === 'scarlet_duelist_bloom' ? '#e11d48' : b.def.accentHex,
+              30,
+              120
+            );
+          }
+          if (!this.bossIntroApexPlayed && p > 0.6) {
             this.bossIntroApexPlayed = true;
-            b.squashX = 1.34;
-            b.squashY = 0.68;
-            this.addShake(14, 0.42);
-            this.spawnShockRing(b.x, GROUND_Y - 8, 200, b.def.accentHex, 6, 0.48);
-            this.spawnSparks(b.x, GROUND_Y - 4, 34, b.def.particleColor, 90, 310, 360);
+            this.spawnShockRing(b.x, b.y - b.h * 0.5, 220, style === 'scarlet_duelist_bloom' ? '#f43f5e' : b.def.accentHex, 5, 0.55);
+            this.spawnSparks(b.x, b.y - b.h * 0.6, 36, style === 'scarlet_duelist_bloom' ? '#fda4af' : b.def.accentHex, 80, 290);
+            this.addShake(8, 0.28);
+            soundEngine.playParryGlint();
+          }
+          break;
+        }
+        case 'meteor_crater':
+        case 'starscourge_gravity': {
+          if (p < 0.38) {
+            const dropT = p / 0.38;
+            const startY = Math.max(this.roomCeilY + b.h + 20, GROUND_Y - 290);
+            b.y = startY + (finalY - startY) * (dropT * dropT * dropT);
+          } else {
+            b.y = finalY;
+            if (!this.bossIntroApexPlayed) {
+              this.bossIntroApexPlayed = true;
+              b.squashX = 1.42;
+              b.squashY = 0.62;
+              this.addShake(16, 0.48);
+              this.spawnShockRing(b.x, GROUND_Y - 8, 260, style === 'starscourge_gravity' ? '#a855f7' : b.def.accentHex, 7, 0.58);
+              this.spawnSparks(b.x, GROUND_Y - 6, 42, style === 'starscourge_gravity' ? '#c084fc' : b.def.particleColor, 100, 360, 360);
+              soundEngine.playBossSlam();
+            }
+          }
+          break;
+        }
+        case 'feast_devour': {
+          b.y = finalY;
+          if (p < 0.54) {
+            // Hunched predator feasting tremor
+            b.squashY = 0.72 + Math.sin(p * 34) * 0.04;
+            b.squashX = 1.18 - Math.sin(p * 34) * 0.03;
+            if (Math.random() < dt * 16) {
+              this.spawnSparks(b.x + b.facingDir * 24, GROUND_Y - 20, 1, '#dc2626', 45, 165, 280);
+            }
+          } else if (!this.bossIntroApexPlayed) {
+            this.bossIntroApexPlayed = true;
+            b.squashX = 0.92;
+            b.squashY = 1.18;
+            this.addShake(11, 0.34);
+            this.spawnShockRing(b.x, b.y - b.h * 0.55, 210, '#ef4444', 5, 0.5);
+            this.spawnSparks(b.x, b.y - b.h * 0.7, 32, '#ef4444', 95, 310);
             soundEngine.playBossSlam();
           }
+          break;
         }
-      } else if (b.def.silhouette === 'serpent') {
-        const eased = 1 - Math.pow(1 - Math.min(1, p * 1.2), 2.4);
-        b.y = (GROUND_Y + 60) + (finalY - (GROUND_Y + 60)) * eased;
-        if (!this.bossIntroApexPlayed && p > 0.55) {
-          this.bossIntroApexPlayed = true;
-          this.spawnSparks(b.x, b.y - b.h * 0.6, 26, b.def.accentHex, 90, 260);
-          this.addShake(7, 0.28);
-          soundEngine.playPhaseTransition();
+        case 'soul_harvest':
+        case 'wisp_coalesce': {
+          b.y = finalY - Math.sin(p * Math.PI) * 26;
+          if (Math.random() < dt * 24) {
+            const ang = Math.random() * Math.PI * 2;
+            const r = 180 * (1 - p * 0.65);
+            this.spawnSparks(
+              b.x + Math.cos(ang) * r,
+              b.y - b.h * 0.55 + Math.sin(ang) * r * 0.55,
+              1,
+              b.def.accentHex,
+              30,
+              120
+            );
+          }
+          if (!this.bossIntroApexPlayed && p > 0.62) {
+            this.bossIntroApexPlayed = true;
+            this.spawnShockRing(b.x, b.y - b.h * 0.55, 230, b.def.accentHex, 5.5, 0.55);
+            this.addShake(9, 0.3);
+            soundEngine.playParryGlint();
+          }
+          break;
         }
-      } else if (b.def.silhouette === 'oracle' || b.def.silhouette === 'specter') {
-        b.y = finalY - Math.sin(p * Math.PI) * 16;
-        if (Math.random() < dt * 20) {
-          this.spawnSparks(b.x + (Math.random() - 0.5) * b.w, b.y - Math.random() * b.h, 1, b.def.accentHex, 40, 140);
+        case 'throne_ascent':
+        case 'zenith_throne_eclipse': {
+          b.y = finalY;
+          const rise = clamp((p - 0.18) / 0.52, 0, 1);
+          const eased = 1 - Math.pow(1 - rise, 3);
+          b.squashY = 0.8 + eased * 0.2;
+          if (Math.random() < dt * 20) {
+            this.spawnSparks(b.x + (Math.random() - 0.5) * 190, GROUND_Y - Math.random() * 240, 1, b.def.accentHex, 20, 85);
+          }
+          if (!this.bossIntroApexPlayed && p > 0.66) {
+            this.bossIntroApexPlayed = true;
+            this.spawnShockRing(b.x, b.y - b.h * 0.65, style === 'zenith_throne_eclipse' ? 300 : 225, b.def.accentHex, 6.5, 0.62);
+            this.spawnSparks(b.x, b.y - b.h * 0.6, 40, style === 'zenith_throne_eclipse' ? '#fbbf24' : b.def.accentHex, 90, 320);
+            this.addShake(style === 'zenith_throne_eclipse' ? 14 : 9, 0.38);
+            soundEngine.playPhaseTransition();
+          }
+          break;
         }
-        if (!this.bossIntroApexPlayed && p > 0.55) {
-          this.bossIntroApexPlayed = true;
-          this.spawnShockRing(b.x, b.y - b.h * 0.5, 175, b.def.accentHex, 4, 0.48);
+        case 'serpent_coil':
+        case 'lava_geyser': {
+          const eased = 1 - Math.pow(1 - Math.min(1, p * 1.18), 2.5);
+          b.y = GROUND_Y + 75 + (finalY - (GROUND_Y + 75)) * eased;
+          if (Math.random() < dt * 24) {
+            this.spawnSparks(b.x + (Math.random() - 0.5) * 120, GROUND_Y - 12, 2, '#ff6b2b', 60, 260, 200);
+          }
+          if (!this.bossIntroApexPlayed && p > 0.56) {
+            this.bossIntroApexPlayed = true;
+            this.spawnShockRing(b.x, GROUND_Y - 12, 250, '#ff6b2b', 6, 0.55);
+            this.addShake(13, 0.38);
+            soundEngine.playBossSlam();
+          }
+          break;
         }
-      } else if (b.def.silhouette === 'beast') {
-        b.y = finalY - (p > 0.25 && p < 0.65 ? Math.sin(((p - 0.25) / 0.4) * Math.PI) * 44 : 0);
-        if (!this.bossIntroApexPlayed && p > 0.6) {
-          this.bossIntroApexPlayed = true;
-          b.squashX = 1.28;
-          b.squashY = 0.74;
-          this.addShake(9, 0.26);
-          this.spawnSparks(b.x, b.y - b.h * 0.7, 24, '#ef4444', 100, 280);
-          soundEngine.playBossSlam();
+        case 'chain_shatter':
+        case 'monolith_crack':
+        case 'prism_shatter':
+        case 'seal_unbinding': {
+          b.y = finalY;
+          if (p < 0.5) {
+            b.squashX = 0.94 + Math.sin(p * 42) * 0.03;
+          } else if (!this.bossIntroApexPlayed) {
+            this.bossIntroApexPlayed = true;
+            b.squashX = 1.24;
+            b.squashY = 0.86;
+            this.addShake(12, 0.36);
+            this.spawnShockRing(b.x, b.y - b.h * 0.5, 240, b.def.accentHex, 6, 0.5);
+            this.spawnSparks(b.x, b.y - b.h * 0.5, 42, b.def.accentHex, 140, 390, 260);
+            soundEngine.playBossSlam();
+          }
+          break;
         }
-      } else {
-        b.y = finalY;
-        if (!this.bossIntroApexPlayed && p > 0.5) {
-          this.bossIntroApexPlayed = true;
-          this.spawnShockRing(b.x, b.y - b.h * 0.5, 130, b.def.accentHex, 4, 0.4);
-          this.addShake(6, 0.2);
-          soundEngine.playParryGlint();
+        case 'bell_toll': {
+          b.y = finalY;
+          if (!this.bossIntroApexPlayed && p > 0.48) {
+            this.bossIntroApexPlayed = true;
+            this.spawnShockRing(b.x, b.y - b.h * 0.65, 260, b.def.accentHex, 5.5, 0.65);
+            this.spawnShockRing(b.x, b.y - b.h * 0.65, 165, '#fef08a', 3.5, 0.45);
+            this.addShake(11, 0.35);
+            soundEngine.playPhaseTransition();
+          }
+          break;
+        }
+        case 'shadow_blink': {
+          b.y = finalY;
+          const flick = Math.floor(p * 7) % 2 === 0;
+          b.hitFlash = flick && p < 0.62 ? 0.55 : 0;
+          if (!this.bossIntroApexPlayed && p > 0.64) {
+            this.bossIntroApexPlayed = true;
+            this.spawnShockRing(b.x, b.y - b.h * 0.5, 190, b.def.accentHex, 4.5, 0.42);
+            soundEngine.playParryGlint();
+          }
+          break;
+        }
+        case 'blizzard_prowl':
+        case 'oath_salute':
+        case 'orbital_blades':
+        case 'eclipse_tear':
+        case 'whip_spiral':
+        case 'thorn_crown':
+        case 'slag_forge':
+        case 'gilded_anvil':
+        case 'clockwork_boot':
+        case 'bloom_cocoon':
+        case 'rime_chorus':
+        case 'whiteout_crown':
+        case 'anvil_kneel':
+        default: {
+          b.y = finalY - (p > 0.22 && p < 0.58 ? Math.sin(((p - 0.22) / 0.36) * Math.PI) * 32 : 0);
+          if (Math.random() < dt * 16) {
+            this.spawnSparks(b.x + (Math.random() - 0.5) * 90, b.y - Math.random() * b.h, 1, b.def.accentHex, 40, 160);
+          }
+          if (!this.bossIntroApexPlayed && p > 0.54) {
+            this.bossIntroApexPlayed = true;
+            this.spawnShockRing(b.x, b.y - b.h * 0.52, 200, b.def.accentHex, 4.8, 0.48);
+            this.addShake(8, 0.26);
+            soundEngine.playParryGlint();
+          }
+          break;
         }
       }
+
       b.squashX += (1 - b.squashX) * Math.min(1, dt * 8);
       b.squashY += (1 - b.squashY) * Math.min(1, dt * 8);
       if (this.bossIntroTimer >= this.bossIntroDuration) {
@@ -6916,7 +7402,8 @@ export class SoulsEngine {
       this.hitstopTimer = isAnwar ? 0.175 : isBoxer ? 0.165 : 0.16;
       this.slowMoTimer = isAnwar ? 0.3 : 0.28;
       this.slowMoScale = 0.32;
-      this.addShake(isAnwar ? 18 : isBoxer ? 17 : 16, 0.38, knockDir, -0.4);
+      this.addShake(13.5, 0.34, knockDir, -0.4);
+      triggerGamepadRumble(145, 0.55, 0.8);
       this.flashScreen(isAnwar ? '#ffdf80' : isBoxer ? '#fbbf24' : '#ffe066', 0.36);
       const px = isAnwar ? p.x + p.facingDir * 24 : isBoxer ? p.x + p.facingDir * 20 : (p.x + this.boss.x) * 0.5;
       const py = isAnwar ? p.y - p.h * 0.72 : p.y - p.h * 0.54;
@@ -6938,6 +7425,7 @@ export class SoulsEngine {
         this.spawnDmgNumber(p.x, p.y - p.h - 14, `+${healAmt}`, '#ffe066', 1.1);
       }
       this.pushNote(isAnwar ? 'note_crown_deflect' : isBoxer ? 'note_knuckle_parry' : 'note_parried', isAnwar || isBoxer ? 'amber' : 'silver');
+      this.boss.parryPunishTimer = 1.45;
       if (this.coopRole === 'guest') {
         this.damageBoss(0, postureAdd, false);
       } else {
@@ -7103,7 +7591,7 @@ export class SoulsEngine {
     const diff = getDifficultyConfig(this.save.difficulty);
     const ng = this.bossRushActive ? { hpMult: 1, damageMult: 1, rewardMult: 1 } : getNgPlusModifiers(this.save.ngPlusCycle);
     const ashPerk = this.save.activePerks.includes('ash_collector') ? 1.25 : 1;
-    const skinAsh = getSkinBonusMultipliers(this.save.equippedSkin).ashMult;
+    const skinAsh = getSkinBonusMultipliers(this.save.equippedSkin, this.save.starterStage ?? 1).ashMult;
     const harvester = this.hasCharm('grim_harvester') ? 1.35 : 1;
     const firstClear = !this.save.defeatedBosses.includes(b.def.id);
     const baseReward = firstClear ? b.def.rewardEmbers : Math.round(b.def.rewardEmbers * 0.65);
@@ -7207,6 +7695,9 @@ export class SoulsEngine {
     p.stateTimer = 0;
     p.stateDuration = 1.95;
     p.crouching = false;
+    p.crawlPhase = 'none';
+    p.crawlPhaseTimer = 0;
+    p.crawlBlend = 0;
     p.h = PLAYER_STAND_H;
     p.guarding = false;
     p.parryActiveTimer = 0;
@@ -7342,12 +7833,15 @@ export class SoulsEngine {
       bossPhase: this.boss.phase,
       bossStaggered: this.boss.staggerTimer > 0,
       bossParryWindow,
+      bossParryPunish: this.bossActive && !this.boss.dead && this.boss.parryPunishTimer > 0,
       bossBanner: this.bossBanner,
       bossCanRiposte: this.canRiposte(),
       bossIntroActive: this.bossIntroActive && this.bossActive && !this.boss.dead,
       bossIntroProgress: this.bossIntroActive
         ? clamp(this.bossIntroTimer / Math.max(0.1, this.bossIntroDuration), 0, 1)
         : 0,
+      bossIntroStyle: this.boss.def.introStyle,
+      bossArchetype: this.boss.def.archetype,
       bossIntroBossId: this.boss.def.id,
       elapsedSec: this.elapsedSec,
       playerCombo: this.playerCombo,
@@ -7396,7 +7890,11 @@ export class SoulsEngine {
           : 0,
       bossFainted: this.bossActive && !this.boss.dead && this.boss.faintTimer > 0,
       isSprinting: Boolean(this.player?.isSprinting),
-      isCrawling: Boolean(this.player?.crouching && this.player?.state !== 'slide'),
+      isCrawling: Boolean(
+        this.player && (this.player.crawlPhase === 'entering' || this.player.crawlPhase === 'crawling')
+      ),
+      staminaExhausted: Boolean(this.player && this.player.staminaExhaustTimer > 0),
+      checkpointRoomId: this.save.checkpointRoomId,
       transitionActive: this.transitionState !== 'none',
     });
   }
@@ -7449,6 +7947,7 @@ export class SoulsEngine {
       this.drawCrawlArches(ctx, theme);
       this.drawExitArchways(ctx, theme);
       this.drawTraps(ctx, theme);
+      this.drawAutoCheckpoints(ctx);
       this.drawShrineAltar(ctx);
       this.drawLoreSteles(ctx);
       this.drawLevers(ctx);
@@ -7466,6 +7965,9 @@ export class SoulsEngine {
     this.drawPlayerProjectiles(ctx);
     this.drawAfterimages(ctx);
     if (this.bossActive) {
+      if (this.bossIntroActive && !this.boss.dead) {
+        this.drawBossIntroBackdrop(ctx);
+      }
       this.drawBoss(ctx);
     }
     this.drawEnemies(ctx);
@@ -7478,6 +7980,9 @@ export class SoulsEngine {
     this.drawDamageNumbers(ctx);
 
     ctx.restore();
+
+    // 4b. Off-screen co-op partner directional pings (screen space, clear of HUD edges)
+    this.drawRemotePeerIndicators(ctx);
 
     // 5. Foreground framing gothic silhouettes & drifting out-of-focus ash motes (1.18x)
     this.drawForegroundFrame(ctx, theme);
@@ -8012,10 +8517,16 @@ export class SoulsEngine {
     ctx.restore();
   }
 
+  private getVisibleXRange(pad = 180): [number, number] {
+    const halfW = (this.viewW * 0.5) / Math.max(0.25, this.camZoom);
+    return [this.camX - halfW - pad, this.camX + halfW + pad];
+  }
+
   private drawArenaWorld(ctx: CanvasRenderingContext2D, theme: ThemePalette): void {
     const rl = this.roomLeft;
     const rr = this.roomRight;
     const rc = this.roomCeilY;
+    const [visL, visR] = this.getVisibleXRange(240);
     if (this.currentRoom.theme === 'crypt') {
       this.drawBeeCatacombDecor(ctx, theme);
     }
@@ -8042,6 +8553,7 @@ export class SoulsEngine {
     // Ornate wrought-iron braziers grounded cleanly on slopes/floor
     const flicker = Math.sin(this.ambientTime * 8.5) * 0.045 + Math.cos(this.ambientTime * 15) * 0.028;
     for (const bx of this.lastBrazierX) {
+      if (bx < visL || bx > visR) continue;
       const by = this.getGroundHeightAt(bx).y;
       // Wide additive glow halo
       const glow = ctx.createRadialGradient(bx, by - 46, 4, bx, by - 46, 175);
@@ -8112,6 +8624,7 @@ export class SoulsEngine {
 
     // Elevated one-way stone platforms with bevels, carved underside corbels & AO shadow
     for (const plat of this.platforms) {
+      if (plat.x + plat.w < visL || plat.x > visR) continue;
       // Soft drop ambient occlusion beneath platform
       const platAo = ctx.createLinearGradient(0, plat.y + plat.h, 0, plat.y + plat.h + 26);
       platAo.addColorStop(0, 'rgba(0,0,0,0.48)');
@@ -8177,8 +8690,10 @@ export class SoulsEngine {
     ctx.fillStyle = floorGrad;
     ctx.fillRect(rl - 260, GROUND_Y, rr - rl + 520, 320);
 
-    // Individual shaded ashlar stone blocks + cracks
-    for (let x = rl - 220; x < rr + 220; x += 64) {
+    // Individual shaded ashlar stone blocks + cracks (viewport-culled for 3x world performance)
+    const tileStart = Math.max(rl - 220, Math.floor(visL / 64) * 64);
+    const tileEnd = Math.min(rr + 220, visR + 64);
+    for (let x = tileStart; x < tileEnd; x += 64) {
       const shade = ((Math.abs(x * 19) % 5) - 2) * 0.015;
       if (shade > 0) {
         ctx.fillStyle = `rgba(255,245,230,${shade})`;
@@ -8222,6 +8737,7 @@ export class SoulsEngine {
 
     // Subtle warm bounce glow directly beneath braziers on floor/slope trim
     for (const bx of this.lastBrazierX) {
+      if (bx < visL || bx > visR) continue;
       const by = this.getGroundHeightAt(bx).y;
       const bBounce = ctx.createRadialGradient(bx, by + 2, 2, bx, by + 2, 92);
       bBounce.addColorStop(0, hexToRgba(this.boss.def.brazierColor, 0.34 + flicker));
@@ -8360,9 +8876,11 @@ export class SoulsEngine {
 
   private drawTraps(ctx: CanvasRenderingContext2D, theme: ThemePalette): void {
     if (!this.currentRoom.hasTraps || this.roomTraps.length === 0) return;
+    const [visL, visR] = this.getVisibleXRange(200);
     ctx.save();
     for (const trap of this.roomTraps) {
       if (!trap || !Number.isFinite(trap.x) || !Number.isFinite(trap.y)) continue;
+      if (trap.x < visL || trap.x > visR) continue;
       const w = trap.w ?? (trap.kind === 'ember_vent' ? 38 : 68);
       const h = trap.h ?? (trap.kind === 'ember_vent' ? 150 : 34);
       const st = this.getTrapState(trap);
@@ -8474,9 +8992,15 @@ export class SoulsEngine {
 
     if (atk.phase === 'windup') {
       const p = clamp(atk.timer / atk.windup, 0, 1);
-      const isParryGlow = atk.parryable && atk.timer >= atk.windup - 0.28;
-      const baseHex =
-        b.def.arenaTheme === 'frost' ? '#8ab4c9' : b.def.arenaTheme === 'crypt' ? '#f2b238' : '#d64531';
+      const isParryGlow = atk.parryable && !atk.unblockable && atk.timer >= atk.windup - 0.3;
+      const isUnblockable = Boolean(atk.unblockable);
+      const baseHex = isUnblockable
+        ? '#ef4444'
+        : b.def.arenaTheme === 'frost'
+          ? '#8ab4c9'
+          : b.def.arenaTheme === 'crypt'
+            ? '#f2b238'
+            : '#d64531';
 
       ctx.save();
       if (
@@ -8488,10 +9012,14 @@ export class SoulsEngine {
       ) {
         const hx = atk.facingDir === 1 ? b.x - 10 : b.x + 10 - atk.rangeX;
         const hy = b.y - atk.rangeY - 8;
-        ctx.fillStyle = hexToRgba(baseHex, 0.08 + p * 0.22);
+        ctx.fillStyle = hexToRgba(baseHex, isUnblockable ? 0.14 + p * 0.28 : 0.08 + p * 0.22);
         ctx.fillRect(hx, hy, atk.rangeX, atk.rangeY + 12);
-        ctx.strokeStyle = isParryGlow ? 'rgba(248, 250, 252, 0.95)' : hexToRgba(baseHex, 0.45 + p * 0.45);
-        ctx.lineWidth = isParryGlow ? 2.5 : 1.5;
+        ctx.strokeStyle = isParryGlow
+          ? 'rgba(186, 230, 253, 0.98)'
+          : isUnblockable
+            ? 'rgba(248, 113, 113, 0.95)'
+            : hexToRgba(baseHex, 0.45 + p * 0.45);
+        ctx.lineWidth = isParryGlow || isUnblockable ? 2.6 : 1.5;
         ctx.strokeRect(hx, hy, atk.rangeX, atk.rangeY + 12);
       } else if (atk.type === 'charge' || atk.type === 'lunge' || atk.type === 'triple_lunge') {
         const len = Math.abs(atk.dashVx) * atk.active;
@@ -8499,15 +9027,15 @@ export class SoulsEngine {
         const hy = b.y - b.h;
         ctx.fillStyle = hexToRgba(baseHex, 0.09 + p * 0.2);
         ctx.fillRect(hx, hy, len, b.h);
-        ctx.strokeStyle = isParryGlow ? '#ffffff' : hexToRgba(baseHex, 0.72);
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = isParryGlow ? '#bae6fd' : isUnblockable ? '#f87171' : hexToRgba(baseHex, 0.72);
+        ctx.lineWidth = isParryGlow || isUnblockable ? 2.5 : 2;
         ctx.strokeRect(hx, hy, len, b.h);
       } else if (atk.type === 'flurry' || atk.type === 'abyss_vortex') {
         const rx = atk.rangeX;
         ctx.fillStyle = hexToRgba(atk.type === 'abyss_vortex' ? b.def.accentHex : baseHex, 0.09 + p * 0.2);
         ctx.fillRect(b.x - rx, b.y - b.h - 24, rx * 2, b.h + 36);
-        ctx.strokeStyle = hexToRgba(baseHex, 0.55 + p * 0.35);
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = isParryGlow ? '#bae6fd' : hexToRgba(baseHex, 0.55 + p * 0.35);
+        ctx.lineWidth = isParryGlow ? 2.5 : 2;
         ctx.strokeRect(b.x - rx, b.y - b.h - 24, rx * 2, b.h + 36);
       } else if (atk.type === 'supernova') {
         ctx.fillStyle = hexToRgba(b.def.accentHex, 0.14 + p * 0.22);
@@ -8532,6 +9060,53 @@ export class SoulsEngine {
           ctx.beginPath();
           ctx.moveTo(b.x + atk.facingDir * b.w * 0.5, GROUND_Y - hOff);
           ctx.lineTo(b.x + atk.facingDir * 420, GROUND_Y - hOff);
+          ctx.stroke();
+        }
+      }
+
+      // Crisp overhead parry glint diamond vs crimson unblockable emblem
+      if (isParryGlow || isUnblockable) {
+        const cx = b.x + atk.facingDir * (b.w * 0.38);
+        const cy = b.y - b.h * 0.76;
+        const pulse = 1 + Math.sin(this.ambientTime * 28) * 0.18;
+        ctx.setLineDash([]);
+        ctx.translate(cx, cy);
+        if (isUnblockable) {
+          ctx.strokeStyle = 'rgba(248, 113, 113, 0.92)';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.arc(0, 0, 15 * pulse, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = '#dc2626';
+          ctx.beginPath();
+          ctx.moveTo(0, -11 * pulse);
+          ctx.lineTo(9 * pulse, 0);
+          ctx.lineTo(0, 11 * pulse);
+          ctx.lineTo(-9 * pulse, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#fff5f5';
+          ctx.fillRect(-1.4, -6, 2.8, 7.5);
+          ctx.fillRect(-1.4, 3, 2.8, 2.8);
+        } else {
+          ctx.strokeStyle = 'rgba(125, 211, 252, 0.95)';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.arc(0, 0, 14 * pulse, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = '#e0f2fe';
+          ctx.beginPath();
+          ctx.moveTo(0, -12 * pulse);
+          ctx.lineTo(8 * pulse, 0);
+          ctx.lineTo(0, 12 * pulse);
+          ctx.lineTo(-8 * pulse, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(-16 * pulse, 0);
+          ctx.lineTo(16 * pulse, 0);
           ctx.stroke();
         }
       }
@@ -8964,6 +9539,64 @@ export class SoulsEngine {
     }
   }
 
+  private drawRemotePeerIndicators(ctx: CanvasRenderingContext2D): void {
+    if (this.remotePeers.size === 0 || !this.currentRoom) return;
+    const anchorY = this.isLandscapeCompact() ? this.viewH * 0.59 : this.viewH * 0.54;
+    const padX = 24;
+    const padTop = this.isLandscapeCompact() ? 92 : 108;
+    const padBottom = this.isLandscapeCompact() ? 96 : 120;
+
+    for (const entry of this.remotePeers.values()) {
+      const peer = entry.state;
+      if (peer.roomId !== this.currentRoom.id) continue;
+
+      const sx = (entry.renderX - this.camX) * this.camZoom + this.viewW * 0.5;
+      const sy = (entry.renderY - 28 - this.camY) * this.camZoom + anchorY;
+      const onScreen =
+        sx >= 16 && sx <= this.viewW - 16 && sy >= 24 && sy <= this.viewH - 24;
+      if (onScreen) continue;
+
+      const ix = clamp(sx, padX, Math.max(padX, this.viewW - padX));
+      const iy = clamp(sy, padTop, Math.max(padTop, this.viewH - padBottom));
+      const angle = Math.atan2(sy - iy, sx - ix);
+      const distMeters = Math.max(1, Math.round(Math.hypot(entry.renderX - this.player.x, entry.renderY - this.player.y) / 36));
+      const hpPct = clamp(peer.hp / Math.max(1, peer.maxHp), 0, 1);
+      const ringColor = peer.action === 'dead' ? '#94a3b8' : hpPct > 0.5 ? '#38bdf8' : hpPct > 0.25 ? '#fbbf24' : '#f87171';
+
+      ctx.save();
+      ctx.translate(ix, iy);
+
+      // Subtle glowing halo
+      ctx.fillStyle = 'rgba(10, 18, 28, 0.88)';
+      ctx.strokeStyle = ringColor;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Directional chevron pointing toward partner
+      ctx.save();
+      ctx.rotate(angle);
+      ctx.fillStyle = ringColor;
+      ctx.beginPath();
+      ctx.moveTo(22, 0);
+      ctx.lineTo(14, -5);
+      ctx.lineTo(14, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Peer distance label
+      ctx.fillStyle = '#e0f2fe';
+      ctx.font = '700 9px ui-monospace, SFMono-Regular, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${distMeters}m`, 0, 0.5);
+      ctx.restore();
+    }
+  }
+
   private drawKnightEnteringDoorway(
     ctx: CanvasRenderingContext2D,
     skin: CharacterSkinDef,
@@ -9080,7 +9713,7 @@ export class SoulsEngine {
       ctx.translate(0, -28);
       ctx.rotate(-0.85); // diagonal across back scabbard
       ctx.scale(0.85, 0.85);
-      drawHeldBlade(ctx, sword);
+      drawHeldBlade(ctx, sword, this.save.starterSwordStage ?? 1);
       ctx.restore();
     }
 
@@ -9135,9 +9768,13 @@ export class SoulsEngine {
     const dissolveT = isDead ? clamp((deathProg - 0.34) / 0.66, 0, 1) : 0;
     const bodyAlpha = isDead ? clamp((1 - dissolveT) * 0.94, 0.08, 1) : 1;
 
-    // Dedicated slow prone low-crawl renderer: hands, knees & boots alternating on ground
-    if (!isDead && p.crouching && p.state !== 'slide') {
-      this.drawPlayerProneCrawl(ctx, skin, sword);
+    // Dedicated 3-phase Crawl choreography: Knee-Drop transition vs Steady Prone Crawl
+    if (!isDead && p.state !== 'slide' && p.crawlBlend > 0.04) {
+      if (p.crawlBlend < 0.96) {
+        this.drawPlayerCrawlTransition(ctx, skin, sword);
+      } else {
+        this.drawPlayerProneCrawl(ctx, skin, sword);
+      }
       return;
     }
 
@@ -9148,7 +9785,7 @@ export class SoulsEngine {
       ctx.scale(p.facingDir, 1);
       ctx.rotate(1.48);
       ctx.globalAlpha = clamp(1 - dissolveT * 0.72, 0.2, 0.95);
-      drawHeldBlade(ctx, sword);
+      drawHeldBlade(ctx, sword, this.save.starterSwordStage ?? 1);
       ctx.restore();
     }
 
@@ -9189,14 +9826,37 @@ export class SoulsEngine {
       ctx.stroke();
 
       // Subtle rim light catching top edge of cloak
-      ctx.strokeStyle = skin.cloakStyle === 'shadow_wisps' ? skin.trailColor : theme.rimLight;
-      ctx.lineWidth = skin.cloakStyle === 'shadow_wisps' ? 1.8 : 1.2;
+      const starterStage = this.save.starterStage ?? 1;
+      const isEclipse = skin.helmStyle === 'eclipse_ridged';
+      ctx.strokeStyle =
+        isEclipse && starterStage >= 2
+          ? '#38bdf8'
+          : skin.cloakStyle === 'shadow_wisps'
+            ? skin.trailColor
+            : theme.rimLight;
+      ctx.lineWidth =
+        isEclipse && starterStage >= 3
+          ? 2.0
+          : skin.cloakStyle === 'shadow_wisps'
+            ? 1.8
+            : 1.2;
       ctx.beginPath();
       ctx.moveTo(p.cloakPoints[0].x, p.cloakPoints[0].y);
       for (let i = 1; i < p.cloakPoints.length; i++) {
         ctx.lineTo(p.cloakPoints[i].x, p.cloakPoints[i].y - i * 1.4);
       }
       ctx.stroke();
+
+      // Stage 2+ glowing cyan hem accents along tattered dark-blue cloak
+      if (isEclipse && starterStage >= 2) {
+        ctx.strokeStyle = starterStage >= 3 ? 'rgba(125, 211, 252, 0.82)' : 'rgba(56, 189, 248, 0.55)';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(last.x - p.facingDir * 8, last.y + 4);
+        ctx.lineTo(last.x - p.facingDir * 2, last.y + 11);
+        ctx.lineTo(p.cloakPoints[1].x - p.facingDir * 4, p.cloakPoints[1].y + 14.2);
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -9229,14 +9889,34 @@ export class SoulsEngine {
     }
 
     // Soft character aura tinted by active skin / buff
-    const auraColor = this.activeBuff ? BUFF_META[this.activeBuff.kind].color : skin.particleColor;
-    const aura = ctx.createRadialGradient(0, -p.h * 0.56, 4, 0, -p.h * 0.56, 40);
-    aura.addColorStop(0, `${auraColor}2e`);
+    const starterStage = this.save.starterStage ?? 1;
+    const isEclipse = skin.helmStyle === 'eclipse_ridged';
+    const auraColor = this.activeBuff
+      ? BUFF_META[this.activeBuff.kind].color
+      : isEclipse && starterStage >= 3
+        ? '#38bdf8'
+        : skin.particleColor;
+    const auraRadius = isEclipse && starterStage >= 3 ? 48 : isEclipse && starterStage === 2 ? 43 : 40;
+    const aura = ctx.createRadialGradient(0, -p.h * 0.56, 4, 0, -p.h * 0.56, auraRadius);
+    aura.addColorStop(0, `${auraColor}${isEclipse && starterStage >= 3 ? '42' : '2e'}`);
     aura.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = aura;
     ctx.beginPath();
-    ctx.arc(0, -p.h * 0.56, 40, 0, Math.PI * 2);
+    ctx.arc(0, -p.h * 0.56, auraRadius, 0, Math.PI * 2);
     ctx.fill();
+
+    // Stage 3 Eclipse Sovereign orbiting cyan motes
+    if (isEclipse && starterStage >= 3 && !isDead) {
+      for (let m = 0; m < 3; m++) {
+        const ang = this.ambientTime * 2.4 + (m * Math.PI * 2) / 3;
+        const mx = Math.cos(ang) * 20;
+        const my = -p.h * 0.56 + Math.sin(ang) * 9;
+        ctx.fillStyle = 'rgba(125, 211, 252, 0.85)';
+        ctx.beginPath();
+        ctx.arc(mx, my, 1.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     // Focus Heal soul swirl & glowing ember ring
     if (p.state === 'heal') {
@@ -9671,10 +10351,35 @@ export class SoulsEngine {
       ctx.beginPath();
       ctx.arc(4, -31, 2.3, 0, Math.PI * 2);
       ctx.fill();
+
+      // Eclipse Knight Stage 2+ reinforced steel pauldrons & glowing cyan chest runes
+      if (isEclipse && starterStage >= 2) {
+        ctx.fillStyle = starterStage >= 3 ? '#52657d' : '#435266';
+        ctx.strokeStyle = '#07090e';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.ellipse(-12.5, -34, 5.2, 4.0, -0.35, 0, Math.PI * 2);
+        ctx.ellipse(12.5, -34, 5.2, 4.0, 0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = starterStage >= 3 ? '#7dd3fc' : '#38bdf8';
+        ctx.lineWidth = starterStage >= 3 ? 1.5 : 1.1;
+        ctx.beginPath();
+        ctx.moveTo(-4, -27);
+        ctx.lineTo(0, -21);
+        ctx.lineTo(4, -27);
+        if (starterStage >= 3) {
+          ctx.moveTo(0, -29);
+          ctx.lineTo(0, -16);
+        }
+        ctx.stroke();
+      }
     }
 
     // Equipped Sword / Blade Skin (completely disabled & omitted for Anwar Abu Ras headbutt-only character)
     if (!isDead && !skin.noSword) {
+      const swordStage = this.save.starterSwordStage ?? 1;
       ctx.save();
       if (p.swordSheathT > 0.05 && p.state !== 'attack' && p.state !== 'heavy' && p.state !== 'riposte') {
         // Mounted diagonally across knight's back scabbard while sprinting
@@ -9685,12 +10390,12 @@ export class SoulsEngine {
         ctx.translate(curX, curY);
         const curAngle = -0.35 + (-2.25 - (-0.35)) * sheathFrac;
         ctx.rotate(curAngle);
-        drawHeldBlade(ctx, sword);
+        drawHeldBlade(ctx, sword, swordStage);
       } else if (p.state === 'slide') {
         // During knee-slide, blade is angled low along flank pointing backward
         ctx.translate(2, -18);
         ctx.rotate(1.22);
-        drawHeldBlade(ctx, sword);
+        drawHeldBlade(ctx, sword, swordStage);
       } else {
         ctx.translate(6, -28);
         let swordAngle = -0.35;
@@ -9706,7 +10411,7 @@ export class SoulsEngine {
           swordAngle = -1.18;
         }
         ctx.rotate(swordAngle);
-        drawHeldBlade(ctx, sword);
+        drawHeldBlade(ctx, sword, swordStage);
       }
       ctx.restore();
     }
@@ -9767,7 +10472,9 @@ export class SoulsEngine {
         ? { bobY: this.headBobSmooth, tilt: this.headTiltSmooth, glint: this.headGlint }
         : skin.helmStyle === 'brawler_cap' && !isDead
           ? { glint: this.knuckleCounterTimer > 0 ? 0.85 : 0 }
-          : undefined
+          : skin.helmStyle === 'eclipse_ridged'
+            ? { stage: starterStage }
+            : undefined
     );
 
     ctx.restore();
@@ -9823,7 +10530,7 @@ export class SoulsEngine {
       ctx.translate(-2, -16 - bodyBob);
       ctx.rotate(-1.82);
       ctx.scale(0.86, 0.86);
-      drawHeldBlade(ctx, sword);
+      drawHeldBlade(ctx, sword, this.save.starterSwordStage ?? 1);
       ctx.restore();
     }
 
@@ -9889,8 +10596,419 @@ export class SoulsEngine {
     ctx.scale(0.76, 0.76);
     ctx.rotate(0.28);
     ctx.translate(0, 42);
-    drawCharacterHelm(ctx, skin, p.hitFlash, this.playerCombo >= 4);
+    drawCharacterHelm(
+      ctx,
+      skin,
+      p.hitFlash,
+      this.playerCombo >= 4,
+      skin.helmStyle === 'eclipse_ridged' ? { stage: this.save.starterStage ?? 1 } : undefined
+    );
     ctx.restore();
+
+    ctx.restore();
+  }
+
+  private drawPlayerCrawlTransition(
+    ctx: CanvasRenderingContext2D,
+    skin: CharacterSkinDef,
+    sword: SwordSkinDef
+  ): void {
+    const p = this.player;
+    const t = clamp(p.crawlBlend, 0, 1);
+    const bodyY = -28 + t * 14;
+    const lean = t * 0.65;
+
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    if (p.grounded && this.playerSlopeAngle !== 0) {
+      ctx.rotate(this.playerSlopeAngle * 0.7);
+    }
+    ctx.scale(p.facingDir, 1);
+
+    // Trailing dropped knee hitting stone floor cleanly
+    ctx.fillStyle = '#181513';
+    ctx.strokeStyle = '#070606';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-4, bodyY + 12);
+    ctx.lineTo(-14, -3);
+    ctx.lineTo(-22, -1);
+    ctx.lineTo(-20, -4.5);
+    ctx.lineTo(-10, -7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Forward bent shin planted solidly
+    ctx.fillStyle = skin.armorColor;
+    ctx.beginPath();
+    ctx.moveTo(4, bodyY + 11);
+    ctx.lineTo(12, -9);
+    ctx.lineTo(10, -1);
+    ctx.lineTo(4, -1.5);
+    ctx.lineTo(1, -8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Sword angled securely over shoulder while kneeling down
+    if (!skin.noSword) {
+      ctx.save();
+      ctx.translate(-3, bodyY - 2);
+      ctx.rotate(-1.35 - t * 0.45);
+      ctx.scale(0.88, 0.88);
+      drawHeldBlade(ctx, sword, this.save.starterSwordStage ?? 1);
+      ctx.restore();
+    }
+
+    // Draped cloak & leaning cuirass
+    ctx.save();
+    ctx.translate(0, bodyY);
+    ctx.rotate(lean);
+
+    if (skin.helmStyle !== 'athlete_miasma' && skin.helmStyle !== 'brawler_cap') {
+      ctx.fillStyle = p.hitFlash > 0.2 ? '#9e2b24' : skin.cloakColor;
+      ctx.strokeStyle = '#07070a';
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.moveTo(-6, -12);
+      ctx.quadraticCurveTo(-18, -4, -22, 12);
+      ctx.lineTo(-8, 10);
+      ctx.lineTo(4, 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = p.hitFlash > 0.2 ? '#f5887e' : skin.armorColor;
+    ctx.strokeStyle = '#07070a';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(-10, -12, 20, 22, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Planted forward gauntlet reaching stone floor during knee-drop
+    ctx.strokeStyle = skin.armorColor;
+    ctx.lineWidth = 4.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(6, -6);
+    ctx.lineTo(12, 2);
+    ctx.lineTo(15, 11 * t + 3);
+    ctx.stroke();
+    ctx.fillStyle = skin.trimColor;
+    ctx.fillRect(12.5, 11 * t + 1.5, 5, 2.8);
+
+    // Helm smoothly lowering along arc
+    ctx.save();
+    ctx.translate(3, -17);
+    ctx.scale(0.84, 0.84);
+    ctx.translate(0, 42);
+    drawCharacterHelm(
+      ctx,
+      skin,
+      p.hitFlash,
+      this.playerCombo >= 4,
+      skin.helmStyle === 'eclipse_ridged' ? { stage: this.save.starterStage ?? 1 } : undefined
+    );
+    ctx.restore();
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  private drawBossIntroBackdrop(ctx: CanvasRenderingContext2D): void {
+    const b = this.boss;
+    const def = b.def;
+    const style = def.introStyle ?? 'anvil_kneel';
+    const p = clamp(this.bossIntroTimer / Math.max(0.1, this.bossIntroDuration), 0, 1);
+    const fadeIn = clamp(p / 0.14, 0, 1);
+    const fadeOut = clamp((1 - p) / 0.18, 0, 1);
+    const alpha = Math.min(fadeIn, fadeOut);
+    const cx = b.x;
+    const gy = GROUND_Y;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    // Subtle theatrical spotlight behind the boss during every intro
+    const spotR = 320;
+    const spot = ctx.createRadialGradient(cx, gy - b.h * 0.72, 16, cx, gy - b.h * 0.72, spotR);
+    spot.addColorStop(0, hexToRgba(def.accentHex, 0.24));
+    spot.addColorStop(0.55, hexToRgba(def.accentHex, 0.08));
+    spot.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = spot;
+    ctx.fillRect(cx - spotR, gy - b.h * 0.72 - spotR, spotR * 2, spotR * 2);
+
+    switch (style) {
+      case 'throne_ascent':
+      case 'zenith_throne_eclipse': {
+        // Towering gothic obsidian/golden throne behind the rising sovereign
+        const isFinal = style === 'zenith_throne_eclipse';
+        const throneH = isFinal ? 340 : 275;
+        const throneW = isFinal ? 168 : 138;
+        if (isFinal) {
+          // Burning eclipse halo directly above the zenith throne
+          ctx.strokeStyle = '#ff9624';
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          ctx.arc(cx, gy - throneH + 10, 74, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = '#0c0604';
+          ctx.beginPath();
+          ctx.arc(cx, gy - throneH + 10, 68, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Stepped dais
+        ctx.fillStyle = '#141010';
+        ctx.fillRect(cx - throneW * 0.75, gy - 16, throneW * 1.5, 16);
+        ctx.strokeStyle = hexToRgba(def.accentHex, 0.7);
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cx - throneW * 0.75, gy - 16, throneW * 1.5, 16);
+        // Throne backrest spires
+        ctx.fillStyle = '#181211';
+        ctx.beginPath();
+        ctx.moveTo(cx - throneW * 0.45, gy - 16);
+        ctx.lineTo(cx - throneW * 0.52, gy - throneH * 0.8);
+        ctx.lineTo(cx - throneW * 0.25, gy - throneH * 0.68);
+        ctx.lineTo(cx, gy - throneH);
+        ctx.lineTo(cx + throneW * 0.25, gy - throneH * 0.68);
+        ctx.lineTo(cx + throneW * 0.52, gy - throneH * 0.8);
+        ctx.lineTo(cx + throneW * 0.45, gy - 16);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = hexToRgba(def.armorTrim, 0.85);
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+        // Descending ash/light curtains
+        ctx.fillStyle = hexToRgba(def.accentHex, 0.14);
+        for (let i = -2; i <= 2; i++) {
+          ctx.fillRect(cx + i * 38 - 6, gy - 410, 12, 410);
+        }
+        break;
+      }
+      case 'feast_devour': {
+        // Dark crimson pool & silhouettes of fallen knights at the beast's feast
+        ctx.fillStyle = 'rgba(130, 16, 16, 0.55)';
+        ctx.beginPath();
+        ctx.ellipse(cx + b.facingDir * 14, gy - 2, 118, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Two fallen knight armored silhouettes beneath the predator
+        for (const side of [-1, 1]) {
+          const fx = cx + side * 44;
+          ctx.fillStyle = '#1c1816';
+          ctx.fillRect(fx - 26, gy - 14, 52, 14);
+          ctx.beginPath();
+          ctx.arc(fx + side * 18, gy - 16, 9, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#6b5c4d';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(fx - 12, gy - 8);
+          ctx.lineTo(fx - 44, gy - 28);
+          ctx.stroke();
+        }
+        break;
+      }
+      case 'soul_harvest':
+      case 'wisp_coalesce': {
+        // 16 ghostly souls spiralling inward toward the boss's core/weapon
+        for (let i = 0; i < 16; i++) {
+          const baseAng = (i / 16) * Math.PI * 2 + p * 3.8;
+          const dist = Math.max(12, (1 - p * 0.85) * (210 + (i % 3) * 45));
+          const sx = cx + Math.cos(baseAng) * dist;
+          const sy = gy - b.h * 0.56 + Math.sin(baseAng) * dist * 0.52;
+          ctx.strokeStyle = hexToRgba(def.accentHex, 0.65);
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx + Math.cos(baseAng + 0.5) * 28, sy + Math.sin(baseAng + 0.5) * 16);
+          ctx.stroke();
+          ctx.fillStyle = '#fff9e6';
+          ctx.beginPath();
+          ctx.arc(sx, sy, 4.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        break;
+      }
+      case 'chain_shatter':
+      case 'seal_unbinding': {
+        // Taut heavy iron chains / glowing rune rings stretching outward then snapping!
+        const snap = Math.max(0, (p - 0.5) * 2);
+        ctx.strokeStyle = style === 'seal_unbinding' ? hexToRgba(def.accentHex, 0.9 - snap * 0.8) : hexToRgba('#cbd5e1', 0.9 - snap * 0.8);
+        ctx.lineWidth = 4.5;
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          const rStart = 28 + snap * 90;
+          const rEnd = 220 + snap * 110;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(a) * rStart, gy - b.h * 0.52 + Math.sin(a) * rStart * 0.72);
+          ctx.lineTo(cx + Math.cos(a) * rEnd, gy - b.h * 0.52 + Math.sin(a) * rEnd * 0.72);
+          ctx.stroke();
+        }
+        break;
+      }
+      case 'serpent_coil':
+      case 'lava_geyser': {
+        // Twin coiling ember serpents surging up beside the Flame Praetor
+        for (const side of [-1, 1]) {
+          ctx.strokeStyle = '#ff6b2b';
+          ctx.lineWidth = 11;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          const hMax = 210 * clamp(p * 1.4, 0, 1);
+          for (let seg = 0; seg <= 10; seg++) {
+            const t = seg / 10;
+            const sx = cx + side * (54 + Math.sin(t * 7 + p * 8) * 32);
+            const sy = gy - t * hMax;
+            if (seg === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          ctx.stroke();
+          // Glowing serpent eye head
+          const hx = cx + side * (54 + Math.sin(7 + p * 8) * 32);
+          const hy = gy - hMax;
+          ctx.fillStyle = '#fef08a';
+          ctx.beginPath();
+          ctx.arc(hx, hy, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        break;
+      }
+      case 'starscourge_gravity':
+      case 'meteor_crater': {
+        // Orbiting purple-gold gravity meteors slamming downward
+        const col = style === 'starscourge_gravity' ? '#a855f7' : '#ff8c3a';
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2 + p * 5.2;
+          const r = 135 * (1 - clamp((p - 0.5) * 0.7, 0, 0.5));
+          const mx = cx + Math.cos(ang) * r;
+          const my = gy - b.h * 0.72 + Math.sin(ang) * r * 0.42;
+          ctx.fillStyle = '#1d1424';
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.arc(mx, my, 12, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        break;
+      }
+      case 'scarlet_duelist_bloom':
+      case 'petal_descent':
+      case 'bloom_cocoon': {
+        // Swirling storm of crimson/gold blossoms framing the duelist
+        const pCol = style === 'scarlet_duelist_bloom' ? '#f43f5e' : def.accentHex;
+        for (let i = 0; i < 20; i++) {
+          const ang = (i / 20) * Math.PI * 2 + p * 3.1;
+          const rad = 58 + ((i * 37) % 140) * (0.4 + p * 0.75);
+          const px = cx + Math.cos(ang) * rad;
+          const py = gy - b.h * 0.58 + Math.sin(ang) * rad * 0.54;
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(ang + p * 4);
+          ctx.fillStyle = pCol;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 8, 3.6, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        break;
+      }
+      case 'bell_toll': {
+        // Giant suspended sanctuary bell swinging above the Bellkeeper
+        const swing = Math.sin(p * 14) * 0.34 * (1 - p * 0.55);
+        ctx.save();
+        ctx.translate(cx, gy - 335);
+        ctx.rotate(swing);
+        ctx.fillStyle = '#383022';
+        ctx.strokeStyle = def.accentHex;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(-36, 12);
+        ctx.quadraticCurveTo(-48, 72, -62, 108);
+        ctx.lineTo(62, 108);
+        ctx.quadraticCurveTo(48, 72, 36, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+        break;
+      }
+      case 'prism_shatter':
+      case 'monolith_crack': {
+        // Fracturing glass mirrors / blue glacier monolith exploding outward
+        const burst = Math.max(0, (p - 0.48) * 2.2);
+        for (let i = 0; i < 7; i++) {
+          const ox = (i - 3) * (28 + burst * 42);
+          const oy = -burst * ((i * 19) % 65);
+          ctx.fillStyle = hexToRgba(style === 'prism_shatter' ? '#e0f2fe' : '#38bdf8', 0.58 * (1 - burst * 0.72));
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(cx + ox, gy - 210 + oy);
+          ctx.lineTo(cx + ox + 16, gy - 90 + oy);
+          ctx.lineTo(cx + ox - 14, gy + oy);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+        break;
+      }
+      case 'eclipse_tear': {
+        // Bleeding scarlet eclipse opening high above the arena
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(cx, gy - 295, 52 + p * 18, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#090306';
+        ctx.beginPath();
+        ctx.arc(cx, gy - 295, 48 + p * 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(239,68,68,0.18)';
+        ctx.fillRect(cx - 26, gy - 245, 52, 245);
+        break;
+      }
+      case 'orbital_blades':
+      case 'rime_chorus': {
+        // Orbiting golden/frost spears & rune rings around the Sovereign
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2 + p * 4.4;
+          const rx = cx + Math.cos(a) * 145;
+          const ry = gy - b.h * 0.62 + Math.sin(a) * 72;
+          ctx.save();
+          ctx.translate(rx, ry);
+          ctx.rotate(a + Math.PI * 0.5);
+          ctx.fillStyle = def.accentHex;
+          ctx.beginPath();
+          ctx.moveTo(0, -18);
+          ctx.lineTo(5, 8);
+          ctx.lineTo(-5, 8);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+        break;
+      }
+      default: {
+        // Dramatic vertical light beam & rising ember dust (anvil_kneel, slag_forge, gilded_anvil, oath_salute, etc.)
+        const beam = ctx.createLinearGradient(cx, gy - 410, cx, gy);
+        beam.addColorStop(0, 'rgba(0,0,0,0)');
+        beam.addColorStop(0.55, hexToRgba(def.accentHex, 0.22));
+        beam.addColorStop(1, hexToRgba(def.accentHex, 0.04));
+        ctx.fillStyle = beam;
+        ctx.fillRect(cx - 88, gy - 410, 176, 410);
+        // Horizontal seal rune ring under feet
+        ctx.strokeStyle = hexToRgba(def.accentHex, 0.72);
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.ellipse(cx, gy - 2, 118 * clamp(p * 1.6, 0.2, 1), 11, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        break;
+      }
+    }
 
     ctx.restore();
   }
@@ -9899,17 +11017,19 @@ export class SoulsEngine {
     const b = this.boss;
     const def = b.def;
     const theme = ARENA_THEMES[def.arenaTheme];
+    const visualScale = def.scale ?? 1.24;
+    const arch = def.archetype ?? 'standard';
 
     // Stagger recovery warning blink when < 0.95s left
     const staggerWarning =
       b.staggerTimer > 0 && b.staggerTimer < 0.95 && Math.floor(b.staggerTimer * 16) % 2 === 0;
 
-    // Ground contact AO shadow
+    // Ground contact AO shadow scaled to monumental boss width
     const shadowAlpha = clamp(0.56 - Math.abs(GROUND_Y - b.y) / 420, 0.1, 0.56);
     ctx.save();
     ctx.fillStyle = `rgba(0, 0, 0, ${shadowAlpha})`;
     ctx.beginPath();
-    ctx.ellipse(b.x, GROUND_Y + 3, b.w * 0.72, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(b.x, GROUND_Y + 3, b.w * 0.76 * visualScale, 10 * Math.min(1.4, visualScale), 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
@@ -9918,23 +11038,24 @@ export class SoulsEngine {
     if (b.dead) {
       ctx.globalAlpha = clamp(1 - b.deathTimer / 2.2, 0, 1);
     } else if (this.bossIntroActive && (def.silhouette === 'oracle' || def.silhouette === 'specter')) {
-      ctx.globalAlpha = clamp(0.15 + (this.bossIntroTimer / Math.max(0.1, this.bossIntroDuration)) * 0.95, 0.15, 1);
+      ctx.globalAlpha = clamp(0.2 + (this.bossIntroTimer / Math.max(0.1, this.bossIntroDuration)) * 0.9, 0.2, 1);
     }
 
-    // Phase 2 glowing aura + subtle rim backlight behind boss
-    if ((b.phase === 2 || b.phaseTransitioning) && !b.dead) {
-      const pulse = 0.28 + Math.sin(this.ambientTime * 8) * 0.1;
-      const ag = ctx.createRadialGradient(0, -b.h * 0.5, 10, 0, -b.h * 0.5, b.h * 0.92);
+    // Phase 2 glowing aura + monumental rim backlight behind boss
+    if ((b.phase === 2 || b.phaseTransitioning || arch !== 'standard') && !b.dead) {
+      const pulse = (b.phase === 2 ? 0.34 : 0.16) + Math.sin(this.ambientTime * 8) * 0.08;
+      const auraR = b.h * visualScale * 0.92;
+      const ag = ctx.createRadialGradient(0, -b.h * visualScale * 0.5, 10, 0, -b.h * visualScale * 0.5, auraR);
       ag.addColorStop(0, hexToRgba(def.accentHex, pulse));
       ag.addColorStop(0.55, hexToRgba(def.accentHex, pulse * 0.28));
       ag.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = ag;
       ctx.beginPath();
-      ctx.arc(0, -b.h * 0.5, b.h * 0.92, 0, Math.PI * 2);
+      ctx.arc(0, -b.h * visualScale * 0.5, auraR, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    ctx.scale(b.facingDir * b.squashX, b.squashY);
+    ctx.scale(b.facingDir * b.squashX * visualScale, b.squashY * visualScale);
 
     // Expressive telegraph anticipation coil / stagger or faint slump
     if ((b.staggerTimer > 0 || b.faintTimer > 0) && !b.dead) {
@@ -9954,6 +11075,87 @@ export class SoulsEngine {
     const bodyBase = isFlashing ? '#fff2e0' : def.bodyColor;
     const rimCol = staggerWarning ? '#fbbf24' : b.phase === 2 ? def.accentHex : theme.rimLight;
     const trimCol = isFlashing ? '#ffffff' : b.phase === 2 ? def.accentHex : def.armorTrim;
+
+    // 0. Elden Ring-Inspired Archetype Back Signatures (towering silhouette landmarks)
+    if (arch === 'golden_sovereign') {
+      // Radiant rotating shattered solar rune lattice behind head/shoulders
+      ctx.save();
+      ctx.translate(0, -b.h * 0.78);
+      ctx.rotate(this.ambientTime * 0.55);
+      ctx.strokeStyle = hexToRgba('#fde047', b.phase === 2 ? 0.92 : 0.65);
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, b.w * 0.72, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * b.w * 0.56, Math.sin(a) * b.w * 0.56);
+        ctx.lineTo(Math.cos(a) * b.w * 0.92, Math.sin(a) * b.w * 0.92);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (arch === 'starscourge') {
+      // Orbiting purple-gold gravity meteors around the colossal general
+      for (let i = 0; i < 3; i++) {
+        const a = this.ambientTime * 2.2 + (i * Math.PI * 2) / 3;
+        const mx = Math.cos(a) * b.w * 0.92;
+        const my = -b.h * 0.72 + Math.sin(a) * 18;
+        ctx.fillStyle = '#1b1124';
+        ctx.strokeStyle = '#c084fc';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(mx, my, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (arch === 'scarlet_duelist') {
+      // Sweeping crimson/gilded blossom petal wings
+      for (let f = 0; f < 5; f++) {
+        ctx.fillStyle = f % 2 === 0 ? hexToRgba(def.accentHex, 0.76) : hexToRgba('#881337', 0.62);
+        ctx.beginPath();
+        ctx.moveTo(-4, -b.h * 0.72);
+        ctx.quadraticCurveTo(
+          -b.w * (0.95 + f * 0.16),
+          -b.h * (1.26 - f * 0.09) + sway * 0.6,
+          -b.w * (1.42 - f * 0.12),
+          -b.h * (0.82 - f * 0.12) + sway * 0.8
+        );
+        ctx.quadraticCurveTo(-b.w * 0.58, -b.h * (0.56 - f * 0.08), -4, -b.h * 0.52);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (arch === 'flame_praetor') {
+      // Twin coiled abyssal ember serpents rising from shoulders
+      for (const side of [-1, 1]) {
+        ctx.strokeStyle = side === -1 ? '#f97316' : '#dc2626';
+        ctx.lineWidth = 5.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(side * b.w * 0.25, -b.h * 0.68);
+        ctx.bezierCurveTo(
+          side * b.w * 0.92,
+          -b.h * 0.92 + sway * 0.6,
+          side * b.w * 0.52,
+          -b.h * 1.24,
+          side * b.w * 0.96,
+          -b.h * 1.12 + sway * 0.5
+        );
+        ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(side * b.w * 0.96, -b.h * 1.12 + sway * 0.5, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (arch === 'omen_king') {
+      // Sweeping asymmetric omen horns + royal golden shackles behind cloak
+      ctx.strokeStyle = hexToRgba('#facc15', 0.68);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-b.w * 0.48, -b.h * 0.64);
+      ctx.quadraticCurveTo(-b.w * 0.85, -b.h * 0.32, -b.w * 0.72, -b.h * 0.1 + sway * 0.5);
+      ctx.stroke();
+    }
 
     // 1. Back silhouette features (wings, sacred astrolabe, wyrm coils)
     if (def.silhouette === 'valkyrie') {
@@ -10400,14 +11602,15 @@ export class SoulsEngine {
         else if (s.dir === 'down') rot = Math.PI * 0.5;
         ctx.rotate(rot);
 
-        const outerR = s.radius + (s.dir === 'heavy' || s.dir === 'riposte' ? 18 : 12);
-        const belly = (s.dir === 'heavy' || s.dir === 'riposte' ? 40 : 28) * (0.4 + t * 0.6);
+        const tierBoost = s.tier && s.tier >= 2 ? (s.tier >= 3 ? 8 : 4) : 0;
+        const outerR = s.radius + (s.dir === 'heavy' || s.dir === 'riposte' ? 18 : 12) + tierBoost;
+        const belly = ((s.dir === 'heavy' || s.dir === 'riposte' ? 40 : 28) + tierBoost * 0.7) * (0.4 + t * 0.6);
         const innerR = Math.max(6, outerR - belly);
         const span = 1.35;
 
-        if (this.getGraphicsQuality() === 'high') {
+        if (this.getGraphicsQuality() === 'high' || tierBoost > 0) {
           ctx.shadowColor = s.color;
-          ctx.shadowBlur = 18;
+          ctx.shadowBlur = 16 + tierBoost * 1.6;
         }
         ctx.fillStyle = s.color;
         ctx.beginPath();
@@ -10667,6 +11870,10 @@ export class SoulsEngine {
 
   private openShortcutLever(shortcutId: string): void {
     if (this.save.openedShortcuts.includes(shortcutId)) return;
+    this.save = {
+      ...this.save,
+      openedShortcuts: [...this.save.openedShortcuts, shortcutId],
+    };
     soundEngine.playLeverPull();
     this.addShake(7, 0.2);
     this.pushNote('note_shortcut', 'emerald');
@@ -10824,6 +12031,147 @@ export class SoulsEngine {
     this.callbacks.onGuiltReclaimed?.(amt, xpAmt);
   }
 
+  private canEnemyCrawl(kind: EnemyKind): boolean {
+    return kind === 'crypt_hound' || kind === 'acolyte' || kind === 'penitent_guard';
+  }
+
+  private getEnemyCrawlHeight(kind: EnemyKind): number {
+    return kind === 'crypt_hound' ? 24 : 26;
+  }
+
+  private resolveEnemyBarriers(
+    e: EnemyEntity,
+    prevX: number,
+    prevY: number,
+    dt: number
+  ): { blockedAtArch: boolean; mustCrawl: boolean } {
+    const hw = e.w * 0.5;
+    let blockedAtArch = false;
+    let mustCrawl = false;
+
+    // Room bounds
+    e.x = clamp(e.x, this.roomLeft + hw + 12, this.roomRight - hw - 12);
+
+    // Unbroken solid secret walls block every enemy cleanly
+    for (const bw of this.breakableWalls) {
+      if (bw.broken || bw.kind === 'floor') continue;
+      if (rectsOverlap(e.x - hw, e.y - e.h + 2, e.w, e.h - 2, bw.x, bw.y, bw.w, bw.h)) {
+        if (prevX <= bw.x) {
+          e.x = bw.x - hw - 1;
+          e.vx = Math.min(0, e.vx);
+        } else if (prevX >= bw.x + bw.w) {
+          e.x = bw.x + bw.w + hw + 1;
+          e.vx = Math.max(0, e.vx);
+        } else if (prevX < bw.x + bw.w * 0.5) {
+          e.x = bw.x - hw - 1;
+          e.vx = Math.min(0, e.vx);
+        } else {
+          e.x = bw.x + bw.w + hw + 1;
+          e.vx = Math.max(0, e.vx);
+        }
+        blockedAtArch = true;
+      }
+    }
+
+    const canCrawl = this.canEnemyCrawl(e.kind);
+    const crawlH = this.getEnemyCrawlHeight(e.kind);
+
+    for (const arch of this.crawlArches) {
+      const horiz = e.x + hw > arch.x && e.x - hw < arch.x + arch.w;
+
+      // Flying wisps must steer around the solid stone overhang, never clip inside [topY, bottomY]
+      if (e.kind === 'cinder_wisp') {
+        const approaching = e.x + hw + 38 > arch.x && e.x - hw - 38 < arch.x + arch.w;
+        const bodyTop = e.y - e.h;
+        if (approaching && e.y > arch.topY - 12 && bodyTop < arch.bottomY + 12) {
+          const distAbove = Math.abs(e.y - arch.topY);
+          const distBelow = Math.abs(bodyTop - arch.bottomY);
+          const targetY = distAbove <= distBelow ? arch.topY - 22 : arch.bottomY + e.h + 18;
+          e.y += (targetY - e.y) * Math.min(1, dt * 8);
+        }
+        if (horiz && e.y - e.h < arch.bottomY && e.y > arch.topY) {
+          // Hard anti-clip push out of the solid arch slab
+          const pushUp = Math.abs(e.y - arch.topY);
+          const pushDown = Math.abs(arch.bottomY - (e.y - e.h));
+          if (pushUp < pushDown) {
+            e.y = arch.topY - 2;
+          } else if (arch.bottomY + e.h + 4 <= GROUND_Y + 4) {
+            e.y = arch.bottomY + e.h + 2;
+          } else {
+            e.x = prevX <= arch.x ? arch.x - hw - 2 : arch.x + arch.w + hw + 2;
+            e.vx = 0;
+            blockedAtArch = true;
+          }
+        }
+        continue;
+      }
+
+      // Grounded enemies approaching an arch: agile kinds preemptively crouch to enter cleanly
+      if (canCrawl) {
+        const underX = e.x + hw - 2 > arch.x && e.x - hw + 2 < arch.x + arch.w;
+        const aheadX =
+          (e.facingDir === 1 && e.x + hw + 26 > arch.x && e.x - hw < arch.x + arch.w) ||
+          (e.facingDir === -1 && e.x - hw - 26 < arch.x + arch.w && e.x + hw > arch.x);
+        const underLowZone = e.y > arch.topY + 10 && e.y - crawlH <= arch.bottomY + 28;
+        if (underX && underLowZone) {
+          mustCrawl = true;
+          // Keep crouched head safely underneath soffit if jumping underneath
+          if (e.y - crawlH < arch.bottomY && prevY - crawlH >= arch.bottomY - 6) {
+            e.y = arch.bottomY + crawlH;
+            e.vy = Math.max(0, e.vy);
+          }
+        } else if (
+          aheadX &&
+          underLowZone &&
+          e.state !== 'patrol' &&
+          Math.abs(e.vx) > 4 &&
+          e.y - e.baseH < arch.bottomY + 8
+        ) {
+          // Crouch before entering when pursuing through a crawl gap
+          const p = this.player;
+          const playerBeyondOrUnder =
+            (e.facingDir === 1 && p.x > arch.x - 16) ||
+            (e.facingDir === -1 && p.x < arch.x + arch.w + 16);
+          if (playerBeyondOrUnder) {
+            mustCrawl = true;
+          }
+        }
+      }
+
+      if (!horiz) continue;
+
+      // Support walking cleanly on top of an arch roof if an enemy lands on it
+      if (e.vy >= 0 && prevY <= arch.topY + 10 && e.y >= arch.topY) {
+        e.y = arch.topY;
+        e.vy = 0;
+        continue;
+      }
+
+      const activeH = canCrawl && mustCrawl ? crawlH : e.h;
+      const bodyTop = e.y - activeH;
+      if (bodyTop < arch.bottomY && e.y > arch.topY + 10) {
+        // Too tall to fit beneath the overhang — clamp firmly outside!
+        if (canCrawl && e.y - crawlH >= arch.bottomY - 2) {
+          // Crawlers fit cleanly once crouched
+          mustCrawl = true;
+        } else {
+          if (prevX <= arch.x + 2 || prevX < arch.x + arch.w * 0.5) {
+            e.x = arch.x - hw - 2;
+            e.vx = Math.min(0, e.vx);
+          } else {
+            e.x = arch.x + arch.w + hw + 2;
+            e.vx = Math.max(0, e.vx);
+          }
+          blockedAtArch = true;
+        }
+      }
+    }
+
+    // Re-clamp room edges after any pushback
+    e.x = clamp(e.x, this.roomLeft + hw + 12, this.roomRight - hw - 12);
+    return { blockedAtArch, mustCrawl };
+  }
+
   private updateEnemies(dt: number): void {
     const p = this.player;
     for (const e of this.enemies) {
@@ -10833,11 +12181,18 @@ export class SoulsEngine {
       }
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt * 5);
       if (e.cooldown > 0) e.cooldown -= dt;
+      if (e.crawlWaitTimer > 0) e.crawlWaitTimer = Math.max(0, e.crawlWaitTimer - dt);
+
+      const prevX = e.x;
+      const prevY = e.y;
 
       if (e.faintTimer > 0) {
         e.faintTimer -= dt;
         e.vx *= Math.pow(0.05, dt);
-        e.x = clamp(e.x + e.vx * dt, this.roomLeft + e.w * 0.5 + 12, this.roomRight - e.w * 0.5 - 12);
+        e.x += e.vx * dt;
+        const { mustCrawl } = this.resolveEnemyBarriers(e, prevX, prevY, dt);
+        e.isCrawling = mustCrawl;
+        e.h = e.isCrawling ? this.getEnemyCrawlHeight(e.kind) : e.baseH;
         if (e.faintTimer <= 0) {
           e.faintTimer = 0;
           e.daze = 0;
@@ -10855,13 +12210,14 @@ export class SoulsEngine {
       const dy = Math.abs(p.y - e.y);
       const aggroRange = e.kind === 'cinder_wisp' ? 320 : 285;
       const atkRange = e.kind === 'sentinel_knight' ? 92 : e.kind === 'crypt_hound' ? 110 : 72;
+      const playerLowInGap = p.crouching || p.state === 'slide';
 
       if (e.state === 'hurt') {
         e.stateTimer -= dt;
         e.vx *= Math.pow(0.04, dt);
         if (e.stateTimer <= 0) e.state = 'chase';
       } else if (e.state === 'patrol') {
-        const patrolSpeed = e.kind === 'crypt_hound' ? 110 : 68;
+        const patrolSpeed = e.kind === 'crypt_hound' ? 110 : e.isCrawling ? 62 : 68;
         if (Math.abs(e.x - e.homeX) > e.patrolSpan) {
           e.facingDir = e.x > e.homeX ? -1 : 1;
         }
@@ -10874,18 +12230,41 @@ export class SoulsEngine {
         }
       } else if (e.state === 'chase') {
         e.facingDir = dx >= 0 ? 1 : -1;
-        const speed = e.kind === 'crypt_hound' ? 200 : e.kind === 'sentinel_knight' ? 118 : 138;
-        e.vx += (e.facingDir * speed - e.vx) * Math.min(1, dt * 7);
+        const baseSpeed = e.kind === 'crypt_hound' ? 200 : e.kind === 'sentinel_knight' ? 118 : 138;
+        const speed = e.isCrawling
+          ? e.kind === 'crypt_hound'
+            ? 142
+            : 78
+          : baseSpeed;
+        // Heavy non-crawling knights wait/pace at the barrier edge instead of running into it
+        if (!this.canEnemyCrawl(e.kind) && e.kind !== 'cinder_wisp' && e.crawlWaitTimer > 0) {
+          e.vx *= Math.pow(0.08, dt);
+        } else {
+          e.vx += (e.facingDir * speed - e.vx) * Math.min(1, dt * 7);
+        }
         if (e.kind === 'cinder_wisp') {
           const targetY = Math.min(p.y - 45, e.homeY + 40);
           e.y += (targetY - e.y) * Math.min(1, dt * 2.5);
+        } else if (
+          !e.isCrawling &&
+          p.y < e.y - 32 &&
+          absDx < 240 &&
+          Math.abs(e.vy) < 4 &&
+          Math.random() < dt * 5.2
+        ) {
+          e.vy = -395;
         }
         if (absDx <= atkRange && dy < 90 && e.cooldown <= 0 && p.state !== 'dead') {
-          e.state = 'windup';
-          e.stateTimer = 0;
-          e.hitApplied = false;
-          e.glintPlayed = false;
-          e.vx = 0;
+          // Non-crawling knights cannot swing upright cleanly into a ceiling crawl gap far underneath
+          const blockedByCeiling =
+            e.crawlWaitTimer > 0 && !this.canEnemyCrawl(e.kind) && playerLowInGap && absDx > 66;
+          if (!blockedByCeiling) {
+            e.state = 'windup';
+            e.stateTimer = 0;
+            e.hitApplied = false;
+            e.glintPlayed = false;
+            e.vx = 0;
+          }
         } else if (absDx > aggroRange * 1.45) {
           e.state = 'patrol';
         }
@@ -10899,9 +12278,9 @@ export class SoulsEngine {
           e.state = 'attack';
           e.stateTimer = 0;
           if (e.kind === 'crypt_hound') {
-            e.vx = e.facingDir * 360;
+            e.vx = e.facingDir * (e.isCrawling ? 250 : 360);
           } else {
-            e.vx = e.facingDir * 140;
+            e.vx = e.facingDir * (e.isCrawling ? 105 : 140);
           }
         }
       } else if (e.state === 'attack') {
@@ -10951,11 +12330,33 @@ export class SoulsEngine {
         }
       }
 
-      e.x = clamp(e.x + e.vx * dt, this.roomLeft + e.w * 0.5 + 12, this.roomRight - e.w * 0.5 - 12);
+      e.x += e.vx * dt;
       if (e.kind !== 'cinder_wisp') {
         const gSample = this.getGroundHeightAt(e.x);
-        e.y = Math.min(gSample.y, e.y);
-        if (Math.abs(e.y - gSample.y) < 12) e.y = gSample.y;
+        if (e.y < gSample.y - 2 || e.vy < 0) {
+          e.vy = Math.min(900, e.vy + 1450 * dt);
+          e.y += e.vy * dt;
+          if (e.y >= gSample.y) {
+            e.y = gSample.y;
+            e.vy = 0;
+          }
+        } else {
+          e.y = gSample.y;
+          e.vy = 0;
+        }
+      }
+
+      const { blockedAtArch, mustCrawl } = this.resolveEnemyBarriers(e, prevX, prevY, dt);
+      e.isCrawling = mustCrawl;
+      e.h = e.isCrawling ? this.getEnemyCrawlHeight(e.kind) : e.baseH;
+      if (blockedAtArch) {
+        if (e.state === 'patrol') {
+          e.facingDir = (e.facingDir === 1 ? -1 : 1) as 1 | -1;
+          e.vx = e.facingDir * 58;
+        } else if (e.state === 'chase' && !this.canEnemyCrawl(e.kind) && e.kind !== 'cinder_wisp') {
+          e.crawlWaitTimer = 0.45;
+          e.vx = 0;
+        }
       }
     }
   }
@@ -11096,39 +12497,53 @@ export class SoulsEngine {
 
     for (const ex of room.exits) {
       const cx = ex.x + ex.w * 0.5;
-      const cy = ex.y + ex.h * 0.5;
-      const sealedByBoss = this.bossActive && !this.boss.dead;
-      const lockedByKey = ex.requiresKey && !this.save.unlockedKeys.includes(ex.requiresKey);
-      const lockedBySc = ex.shortcutId && !this.save.openedShortcuts.includes(ex.shortcutId);
-      const nearDoor =
-        Math.abs(p.x - cx) <= ex.w * 0.5 + 68 &&
-        Math.abs(p.y - 26 - cy) <= ex.h * 0.5 + 58;
+      const halfTriggerW = Math.max(ex.w * 0.5 + 52, 84);
+      if (Math.abs(p.x - cx) > halfTriggerW) continue;
+
+      const isElevated =
+        ex.side === 'top' ||
+        ex.side === 'bottom' ||
+        ex.y < -120 ||
+        (ex.side !== 'left' && ex.side !== 'right');
+      const thresholdY = isElevated ? ex.y + ex.h : this.getGroundHeightAt(cx).y;
+      const nearDoor = p.y >= thresholdY - 64 && p.y <= thresholdY + 36;
       if (!nearDoor) continue;
+
+      const menu = getMenuStrings(lang);
+      const sealedByBoss = this.bossActive && !this.boss.dead;
+      const lockedByKey = Boolean(ex.requiresKey && !this.save.unlockedKeys.includes(ex.requiresKey));
+      const lockedBySc = Boolean(ex.shortcutId && !this.save.openedShortcuts.includes(ex.shortcutId));
 
       if (lockedByKey && ex.requiresKey) {
         this.interactPrompt = {
           kind: 'locked_gate',
           id: ex.requiresKey,
-          label: getKeyLabel(lang, ex.requiresKey),
+          label: `${menu.doorLockedNote} · ${getKeyLabel(lang, ex.requiresKey)}`,
+          sublabel: ex.toRoomId,
         };
         return;
       }
       if (sealedByBoss) {
-        const menu = getMenuStrings(lang);
         this.interactPrompt = {
           kind: 'locked_gate',
           id: ex.id,
-          label: menu.defeatBossFirst,
+          label: `${menu.doorLockedNote} · ${menu.defeatBossFirst}`,
+          sublabel: ex.toRoomId,
         };
         return;
       }
-      if (lockedBySc) {
-        continue;
+      if (lockedBySc && ex.shortcutId) {
+        this.interactPrompt = {
+          kind: 'locked_gate',
+          id: `shortcut:${ex.shortcutId}`,
+          label: `${menu.doorLockedNote} · ${getShortcutShortHint(ex.shortcutId, lang)}`,
+          sublabel: ex.toRoomId,
+        };
+        return;
       }
       // Show explicit manual "Enter" / "دخول" prompt for every unlocked exit (no auto-enter!)
       const destRoom = getRoomById(ex.toRoomId);
       const isBossGate = Boolean(destRoom?.bossId && !this.save.defeatedBosses.includes(destRoom.bossId));
-      const menu = getMenuStrings(this.save.language ?? 'en');
       this.interactPrompt = {
         kind: 'door',
         id: ex.doorId ?? ex.id,
@@ -11183,13 +12598,14 @@ export class SoulsEngine {
     } else if (prompt.kind === 'locked_gate') {
       soundEngine.playBlock();
       this.pushNote('note_locked', 'crimson');
-      const gateKey: KeyId | 'boss_seal' =
+      const gateKey: KeyId | 'boss_seal' | `shortcut:${string}` =
         prompt.id === 'crypt_key' ||
         prompt.id === 'rime_sigil' ||
         prompt.id === 'foundry_key' ||
         prompt.id === 'abyssal_seal' ||
-        prompt.id === 'crown_key'
-          ? prompt.id
+        prompt.id === 'crown_key' ||
+        prompt.id.startsWith('shortcut:')
+          ? (prompt.id as KeyId | `shortcut:${string}`)
           : 'boss_seal';
       const clue = getGateClue(gateKey, this.currentRoom.id);
       this.callbacks.onLockedGateInteract?.(clue);
@@ -11225,6 +12641,94 @@ export class SoulsEngine {
     }
   }
 
+  private buildBiomeArchPath(
+    ctx: CanvasRenderingContext2D,
+    theme: ArenaThemeId,
+    left: number,
+    right: number,
+    top: number,
+    bottom: number,
+    inset = 0
+  ): void {
+    const l = left + inset;
+    const r = right - inset;
+    const t = top + inset;
+    const b = bottom - inset;
+    const cx = (l + r) * 0.5;
+    const hw = (r - l) * 0.5;
+
+    ctx.beginPath();
+    ctx.moveTo(l, b);
+
+    switch (theme) {
+      case 'stone': {
+        // Romanesque rounded double arch (stout semicircular arch resting on pronounced springers)
+        const springY = t + hw * 0.92;
+        ctx.lineTo(l, springY);
+        ctx.bezierCurveTo(l, t - hw * 0.1, cx - hw * 0.55, t - 2, cx, t - 2);
+        ctx.bezierCurveTo(cx + hw * 0.55, t - 2, r, t - hw * 0.1, r, springY);
+        ctx.lineTo(r, b);
+        break;
+      }
+      case 'crypt': {
+        // Gothic pointed trefoil arch (steep Gothic arcs meeting in a cusped trefoil apex)
+        const shoulderY = t + 46;
+        const cuspY = t + 22;
+        ctx.lineTo(l, shoulderY);
+        ctx.quadraticCurveTo(l + 4, cuspY + 4, cx - 14, cuspY);
+        ctx.quadraticCurveTo(cx - 8, t + 4, cx, t - 8);
+        ctx.quadraticCurveTo(cx + 8, t + 4, cx + 14, cuspY);
+        ctx.quadraticCurveTo(r - 4, cuspY + 4, r, shoulderY);
+        ctx.lineTo(r, b);
+        break;
+      }
+      case 'frost': {
+        // Razor-sharp spire lancet arch (steep vertical lancet rising to a needle-sharp spire)
+        const springY = t + 54;
+        ctx.lineTo(l, springY);
+        ctx.quadraticCurveTo(l + 2, t + 14, cx, t - 16);
+        ctx.quadraticCurveTo(r - 2, t + 14, r, springY);
+        ctx.lineTo(r, b);
+        break;
+      }
+      case 'foundry': {
+        // Heavy industrial segmental curved arch with exposed steel I-beam lintel & chamfered 45° shoulders
+        const chamferY = t + 24;
+        ctx.lineTo(l, chamferY);
+        ctx.lineTo(l + 18, t + 2);
+        ctx.lineTo(r - 18, t + 2);
+        ctx.lineTo(r, chamferY);
+        ctx.lineTo(r, b);
+        break;
+      }
+      case 'abyss': {
+        // Curving parabolic horn / void archway (sweeping inward flared walls crowned with curved parabolic horns)
+        const hornBaseY = t + 32;
+        ctx.lineTo(l, hornBaseY);
+        ctx.bezierCurveTo(l - 6, t + 4, l + 12, t - 10, cx - 10, t + 2);
+        ctx.lineTo(cx, t - 12);
+        ctx.lineTo(cx + 10, t + 2);
+        ctx.bezierCurveTo(r - 12, t - 10, r + 6, t + 4, r, hornBaseY);
+        ctx.lineTo(r, b);
+        break;
+      }
+      case 'crown': {
+        // Grand classical pediment triangular gable arch (steep pediment gable with stepped entablature)
+        const entablatureY = t + 20;
+        ctx.lineTo(l, entablatureY);
+        ctx.lineTo(l - 4, entablatureY);
+        ctx.lineTo(l - 4, entablatureY - 5);
+        ctx.lineTo(cx, t - 18);
+        ctx.lineTo(r + 4, entablatureY - 5);
+        ctx.lineTo(r + 4, entablatureY);
+        ctx.lineTo(r, entablatureY);
+        ctx.lineTo(r, b);
+        break;
+      }
+    }
+    ctx.closePath();
+  }
+
   private drawBiomeDoorSigil(
     ctx: CanvasRenderingContext2D,
     themeId: ArenaThemeId,
@@ -11240,79 +12744,147 @@ export class SoulsEngine {
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = 2;
+
     switch (themeId) {
-      case 'frost':
-        for (let i = 0; i < 3; i++) {
-          const a = (i * Math.PI) / 3;
+      case 'stone': {
+        // Cuneiform sun-cinder crest: weathered outer ring, 8 cuneiform sun rays, and blazing central cinder diamond
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2);
+        ctx.stroke();
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4;
+          const rayLen = i % 2 === 0 ? r * 1.3 : r * 1.08;
           ctx.beginPath();
-          ctx.moveTo(Math.cos(a) * -r, Math.sin(a) * -r);
-          ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+          ctx.moveTo(Math.cos(a) * (r * 0.9), Math.sin(a) * (r * 0.9));
+          ctx.lineTo(Math.cos(a) * rayLen, Math.sin(a) * rayLen);
           ctx.stroke();
         }
         ctx.beginPath();
-        ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2);
+        ctx.moveTo(0, -r * 0.55);
+        ctx.lineTo(r * 0.45, 0);
+        ctx.lineTo(0, r * 0.55);
+        ctx.lineTo(-r * 0.45, 0);
+        ctx.closePath();
         ctx.fill();
         break;
-      case 'crypt':
+      }
+      case 'crypt': {
+        // Wax Sanctuary crest: sacred bell silhouette with dripping beeswax droplet and hexagonal honeycomb core
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.7, r * 0.6);
+        ctx.quadraticCurveTo(-r * 0.75, 0, -r * 0.35, -r * 0.75);
+        ctx.quadraticCurveTo(0, -r * 0.95, r * 0.35, -r * 0.75);
+        ctx.quadraticCurveTo(r * 0.75, 0, r * 0.7, r * 0.6);
+        ctx.closePath();
+        ctx.stroke();
         ctx.beginPath();
         for (let i = 0; i < 6; i++) {
           const a = (i * Math.PI) / 3 - Math.PI / 2;
-          const px = Math.cos(a) * r;
-          const py = Math.sin(a) * r;
+          const px = Math.cos(a) * (r * 0.36);
+          const py = Math.sin(a) * (r * 0.36) - r * 0.08;
           if (i === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         }
         ctx.closePath();
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2);
+        ctx.moveTo(0, r * 0.45);
+        ctx.quadraticCurveTo(r * 0.22, r * 0.85, 0, r * 1.05);
+        ctx.quadraticCurveTo(-r * 0.22, r * 0.85, 0, r * 0.45);
         ctx.fill();
         break;
-      case 'foundry':
+      }
+      case 'frost': {
+        // Belfry frost star crest: ornate 8-pointed ice star with diamond facet center and spiked crystal rays
+        for (let i = 0; i < 4; i++) {
+          const a = (i * Math.PI) / 4;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * -r * 1.25, Math.sin(a) * -r * 1.25);
+          ctx.lineTo(Math.cos(a) * r * 1.25, Math.sin(a) * r * 1.25);
+          ctx.stroke();
+        }
         ctx.beginPath();
-        ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2);
-        ctx.setLineDash([4, 3]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillRect(-r * 0.45, -r * 0.22, r * 0.9, r * 0.44);
-        break;
-      case 'abyss':
-        ctx.beginPath();
-        ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.fillStyle = '#120814';
-        ctx.beginPath();
-        ctx.arc(r * 0.28, 0, r * 0.65, 0, Math.PI * 2);
-        ctx.fill();
-        break;
-      case 'crown':
-        ctx.beginPath();
-        ctx.moveTo(-r * 0.9, r * 0.45);
-        ctx.lineTo(-r * 0.72, -r * 0.55);
-        ctx.lineTo(-r * 0.24, 0);
-        ctx.lineTo(0, -r * 0.92);
-        ctx.lineTo(r * 0.24, 0);
-        ctx.lineTo(r * 0.72, -r * 0.55);
-        ctx.lineTo(r * 0.9, r * 0.45);
+        ctx.moveTo(0, -r * 0.7);
+        ctx.lineTo(r * 0.35, -r * 0.35);
+        ctx.lineTo(r * 0.7, 0);
+        ctx.lineTo(r * 0.35, r * 0.35);
+        ctx.lineTo(0, r * 0.7);
+        ctx.lineTo(-r * 0.35, r * 0.35);
+        ctx.lineTo(-r * 0.7, 0);
+        ctx.lineTo(-r * 0.35, -r * 0.35);
         ctx.closePath();
         ctx.stroke();
         ctx.beginPath();
-        ctx.moveTo(-r * 0.82, r * 0.76);
-        ctx.lineTo(r * 0.82, r * 0.76);
-        ctx.stroke();
+        ctx.arc(0, 0, r * 0.22, 0, Math.PI * 2);
+        ctx.fill();
         break;
-      default: // stone (Ashen Courtyard cinder emblem)
+      }
+      case 'foundry': {
+        // Crucible Hearth crest: 8-toothed industrial gear wheel with blacksmith's anvil silhouette
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+        ctx.stroke();
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4;
+          const gx = Math.cos(a) * (r * 0.82);
+          const gy = Math.sin(a) * (r * 0.82);
+          ctx.fillRect(gx - 2.5, gy - 2.5, 5, 5);
+        }
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.52, -r * 0.22);
+        ctx.lineTo(r * 0.52, -r * 0.22);
+        ctx.lineTo(r * 0.32, 0);
+        ctx.lineTo(r * 0.22, r * 0.38);
+        ctx.lineTo(-r * 0.38, r * 0.38);
+        ctx.lineTo(-r * 0.28, 0);
+        ctx.closePath();
+        ctx.fill();
+        break;
+      }
+      case 'abyss': {
+        // Vigil of Thorns crest: weeping eclipse eye encircled by a crescent moon horn and dark thorns
         ctx.beginPath();
         ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
         ctx.stroke();
         ctx.beginPath();
-        ctx.moveTo(0, -r * 1.05);
-        ctx.lineTo(r * 0.28, -r * 0.15);
-        ctx.lineTo(0, r * 0.85);
-        ctx.lineTo(-r * 0.28, -r * 0.15);
+        ctx.arc(0, 0, r * 0.85, -Math.PI * 0.6, Math.PI * 0.6);
+        ctx.arc(r * 0.32, 0, r * 0.62, Math.PI * 0.6, -Math.PI * 0.6, true);
         ctx.closePath();
         ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 0.35, r * 0.18, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.12, 0, Math.PI * 2);
+        ctx.fill();
         break;
+      }
+      case 'crown': {
+        // Zenith Pyre crest: 5-point radiant imperial solar crown with sunburst rays
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.95, r * 0.45);
+        ctx.lineTo(-r * 0.82, -r * 0.6);
+        ctx.lineTo(-r * 0.32, 0);
+        ctx.lineTo(0, -r * 1.05);
+        ctx.lineTo(r * 0.32, 0);
+        ctx.lineTo(r * 0.82, -r * 0.6);
+        ctx.lineTo(r * 0.95, r * 0.45);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.92, r * 0.68);
+        ctx.lineTo(r * 0.92, r * 0.68);
+        ctx.stroke();
+        for (const gx of [-r * 0.55, 0, r * 0.55]) {
+          ctx.beginPath();
+          ctx.arc(gx, r * 0.68, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.beginPath();
+        ctx.arc(0, -r * 1.05, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
     }
     ctx.restore();
   }
@@ -11376,7 +12948,11 @@ export class SoulsEngine {
 
   private drawExitArchways(ctx: CanvasRenderingContext2D, _theme: ThemePalette): void {
     const menu = getMenuStrings(this.save.language ?? 'en');
+    const [visL, visR] = this.getVisibleXRange(290);
     for (const ex of this.currentRoom.exits) {
+      const cxCheck = ex.x + ex.w * 0.5;
+      if (cxCheck < visL || cxCheck > visR) continue;
+      const animKey = ex.doorId ?? ex.id;
       const lockedByKey = Boolean(ex.requiresKey && !this.save.unlockedKeys.includes(ex.requiresKey));
       const lockedBySc = Boolean(ex.shortcutId && !this.save.openedShortcuts.includes(ex.shortcutId));
       const sealedByBoss = this.bossActive && !this.boss.dead;
@@ -11385,94 +12961,603 @@ export class SoulsEngine {
       const destThemeId: ArenaThemeId = destRoom?.theme ?? this.currentRoom.theme;
       const pal = DOOR_BIOME_PALETTES[destThemeId] ?? DOOR_BIOME_PALETTES.stone;
       const blocked = Boolean(lockedByKey || lockedBySc || sealedByBoss);
-      const isOpeningThisExit = this.transitionState === 'out' && this.doorEntryExitId === ex.id;
-      const openSeqProg = isOpeningThisExit
-        ? clamp(this.transitionTimer / Math.max(0.01, this.transitionDuration), 0, 1)
-        : 0;
+      let peerOpeningThisExit = false;
+      if (this.remotePeers.size > 0) {
+        for (const entry of this.remotePeers.values()) {
+          if (entry.state.action === 'door' && Math.abs(entry.renderX - cxCheck) < ex.w * 0.5 + 88) {
+            peerOpeningThisExit = true;
+            break;
+          }
+        }
+      }
+      const isOpeningThisExit =
+        (this.transitionState === 'out' && this.doorEntryExitId === ex.id) || peerOpeningThisExit;
+      const openSeqProg =
+        this.transitionState === 'out' && this.doorEntryExitId === ex.id
+          ? clamp(this.transitionTimer / Math.max(0.01, this.transitionDuration), 0, 1)
+          : peerOpeningThisExit
+            ? 0.55
+            : 0;
       const sigilIgnition = isOpeningThisExit ? clamp(openSeqProg / 0.3, 0, 1) : 0;
       const seqSlideFrac = isOpeningThisExit ? clamp((openSeqProg - 0.28) / 0.36, 0, 1) : 0;
-      const baseDoorFrac = ex.doorId
-        ? this.doorAnim.get(ex.doorId) ?? (this.isDoorOpen(ex.doorId) ? 0.22 : 0)
-        : 0;
+      const baseDoorFrac =
+        this.doorAnim.get(animKey) ?? (ex.doorId && this.isDoorOpen(ex.doorId) ? 0.22 : 0);
       const doorOpenFrac = isOpeningThisExit ? Math.max(baseDoorFrac, seqSlideFrac) : Math.min(baseDoorFrac, 0.32);
 
       const cx = ex.x + ex.w * 0.5;
-      const groundAtDoor = this.getGroundHeightAt(cx).y;
-      const botY = Math.min(ex.y + ex.h, Math.max(ex.y + 72, groundAtDoor));
-      const gateTopY = Math.min(ex.y, botY - 88);
-      const gateH = botY - gateTopY;
       const hw = ex.w * 0.5;
+      const isElevated = ex.side === 'top' || ex.side === 'bottom' || ex.y < -120 || (ex.side !== 'left' && ex.side !== 'right');
+      const botY = isElevated ? ex.y + ex.h : GROUND_Y;
+      // Monumental towering silhouette for boss arena gates while preserving exact threshold hitboxes
+      const bossHeightBoost = isBossGate ? 52 : 0;
+      const gateTopY = (isElevated ? ex.y : botY - 142) - bossHeightBoost;
+      const gateH = botY - gateTopY;
 
       ctx.save();
+      if (isBossGate) {
+        // Grand cathedral boss-gate outer buttress frame clamped cleanly inside room walls (never buried/sliced)
+        const bx = Math.max(this.roomLeft + 4, cx - (ex.w + 76) * 0.5);
+        const br = Math.min(this.roomRight - 4, cx + (ex.w + 76) * 0.5);
+        const bw = br - bx;
+        ctx.fillStyle = '#140f0c';
+        ctx.fillRect(bx, gateTopY - 22, bw, gateH + 22);
+        ctx.strokeStyle = hexToRgba(sealedByBoss ? '#e0584a' : pal.sigil, 0.55);
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(bx, gateTopY - 22, bw, gateH + 22);
+        // Crest ring looming behind boss gate apex
+        const ringPulse = 0.45 + Math.sin(this.ambientTime * 3.5) * 0.16;
+        ctx.strokeStyle = hexToRgba(pal.sigil, ringPulse);
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(cx, gateTopY - 4, Math.min(hw + 28, Math.max(hw + 10, (br - bx) * 0.48)), Math.PI, Math.PI * 2);
+        ctx.stroke();
+        // Twin flaming threshold braziers placed cleanly inside room interior for wall-adjacent side gates
+        const brazierPositions =
+          ex.side === 'left'
+            ? [ex.x + ex.w + 26, ex.x + ex.w + 72]
+            : ex.side === 'right'
+              ? [ex.x - 26, ex.x - 72]
+              : [cx - (hw + 44), cx + (hw + 44)];
+        for (const rawBrX of brazierPositions) {
+          const brX = clamp(rawBrX, this.roomLeft + 22, this.roomRight - 22);
+          const brY = botY;
+          const bGlow = ctx.createRadialGradient(brX, brY - 48, 4, brX, brY - 48, 86);
+          bGlow.addColorStop(0, hexToRgba(pal.glow, 0.45));
+          bGlow.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = bGlow;
+          ctx.beginPath();
+          ctx.arc(brX, brY - 48, 86, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#1c1510';
+          ctx.fillRect(brX - 5, brY - 42, 10, 42);
+          ctx.beginPath();
+          ctx.moveTo(brX - 15, brY - 46);
+          ctx.lineTo(brX + 15, brY - 46);
+          ctx.lineTo(brX + 9, brY - 34);
+          ctx.lineTo(brX - 9, brY - 34);
+          ctx.closePath();
+          ctx.fill();
+          const fl = 14 + Math.sin(this.ambientTime * 12 + brX) * 4;
+          ctx.fillStyle = pal.sigil;
+          ctx.beginPath();
+          ctx.moveTo(brX - 9, brY - 46);
+          ctx.quadraticCurveTo(brX, brY - 46 - fl * 2, brX + 9, brY - 46);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
       // 1. Atmospheric outer biome glow
       const glowColor = sealedByBoss ? '#c93b2e' : blocked ? '#73685f' : pal.glow;
       const glowBoost = 0.28 + sigilIgnition * 0.48 + doorOpenFrac * 0.25;
-      const grad = ctx.createRadialGradient(cx, gateTopY + gateH * 0.52, 8, cx, gateTopY + gateH * 0.52, gateH * 0.9);
+      const grad = ctx.createRadialGradient(cx, gateTopY + gateH * 0.52, 8, cx, gateTopY + gateH * 0.52, gateH * 0.92);
       grad.addColorStop(0, hexToRgba(glowColor, blocked ? 0.22 : glowBoost));
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = grad;
       ctx.fillRect(cx - hw - 64, gateTopY - 40, ex.w + 128, gateH + 56);
 
-      // 2. Grounded threshold contact shadow & stepped stone plinth (zero floating)
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.62)';
-      ctx.beginPath();
-      ctx.ellipse(cx, botY + 2, hw + 22, 6.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = pal.stoneLight;
-      ctx.strokeStyle = '#090705';
-      ctx.lineWidth = 1.6;
-      ctx.fillRect(ex.x - 16, botY - 7, ex.w + 32, 9);
-      ctx.strokeRect(ex.x - 16, botY - 7, ex.w + 32, 9);
+      // 2. Real Structural Balcony Support for Elevated Doors or Grounded Plinth for Floor Doors
+      if (isElevated) {
+        const balW = ex.w + 48;
+        const balX = ex.x - 24;
 
-      // 3. Carved flanking pilasters & stepped capitals
-      for (const px of [ex.x - 12, ex.x + ex.w]) {
-        ctx.fillStyle = pal.stone;
-        ctx.fillRect(px, gateTopY + 26, 12, gateH - 33);
-        ctx.strokeRect(px, gateTopY + 26, 12, gateH - 33);
+        switch (destThemeId) {
+          case 'stone': {
+            // Stepped Ashlar Corbel Balcony
+            ctx.fillStyle = '#2d2620';
+            ctx.fillRect(balX, botY, balW, 14);
+            ctx.strokeStyle = '#594b3d';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(balX, botY, balW, 14);
+            // 3 stepped ashlar corbels
+            const corbelPositions = [ex.x - 14, cx - 10, ex.x + ex.w - 6];
+            for (const bx of corbelPositions) {
+              ctx.fillStyle = '#1e1814';
+              ctx.strokeStyle = '#42372c';
+              ctx.lineWidth = 1.4;
+              ctx.fillRect(bx, botY + 14, 20, 10);
+              ctx.strokeRect(bx, botY + 14, 20, 10);
+              ctx.fillRect(bx + 2, botY + 24, 16, 10);
+              ctx.strokeRect(bx + 2, botY + 24, 16, 10);
+              ctx.fillRect(bx + 5, botY + 34, 10, 10);
+              ctx.strokeRect(bx + 5, botY + 34, 10, 10);
+              // Bronze washer
+              ctx.fillStyle = '#b37d3b';
+              ctx.beginPath();
+              ctx.arc(bx + 10, botY + 20, 2, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            break;
+          }
+          case 'crypt': {
+            // Wax Sanctuary Beeswax Honeycomb Corbel Balcony
+            ctx.fillStyle = '#2a2114';
+            ctx.fillRect(balX, botY, balW, 14);
+            ctx.strokeStyle = '#66502c';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(balX, botY, balW, 14);
+            // Dripping wax stalactites along bottom rim
+            ctx.fillStyle = '#e5ab43';
+            for (let i = 0; i < 7; i++) {
+              const wx = balX + 10 + i * (balW - 20) / 6;
+              const dripLen = 8 + ((i * 7) % 11);
+              ctx.beginPath();
+              ctx.moveTo(wx - 3, botY + 14);
+              ctx.quadraticCurveTo(wx, botY + 14 + dripLen + 2, wx, botY + 14 + dripLen);
+              ctx.quadraticCurveTo(wx, botY + 14 + dripLen + 2, wx + 3, botY + 14);
+              ctx.closePath();
+              ctx.fill();
+            }
+            // Honeycomb bracket clusters underneath
+            for (const bx of [ex.x - 6, ex.x + ex.w - 18]) {
+              ctx.fillStyle = '#1c150c';
+              ctx.fillRect(bx, botY + 14, 24, 28);
+              ctx.strokeStyle = '#ffd97a';
+              ctx.lineWidth = 1.2;
+              for (let hy = 0; hy < 2; hy++) {
+                ctx.strokeRect(bx + 2, botY + 16 + hy * 12, 20, 10);
+              }
+            }
+            break;
+          }
+          case 'frost': {
+            // Crystalline Icicle Bracket Balcony
+            ctx.fillStyle = '#1b2633';
+            ctx.fillRect(balX, botY, balW, 14);
+            ctx.strokeStyle = '#49637a';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(balX, botY, balW, 14);
+            // Silver frost rim
+            ctx.fillStyle = '#d6f2ff';
+            ctx.fillRect(balX, botY + 12, balW, 2);
+            // Sharp downward icicles
+            for (let i = 0; i < 8; i++) {
+              const ix = balX + 8 + i * (balW - 16) / 7;
+              const iLen = 14 + ((i * 9) % 17);
+              ctx.fillStyle = hexToRgba('#d6f2ff', 0.85);
+              ctx.beginPath();
+              ctx.moveTo(ix - 3, botY + 14);
+              ctx.lineTo(ix, botY + 14 + iLen);
+              ctx.lineTo(ix + 3, botY + 14);
+              ctx.closePath();
+              ctx.fill();
+            }
+            // Frosted corbel brackets
+            for (const bx of [ex.x - 10, ex.x + ex.w - 14]) {
+              ctx.fillStyle = '#121a24';
+              ctx.beginPath();
+              ctx.moveTo(bx, botY + 14);
+              ctx.lineTo(bx + 24, botY + 14);
+              ctx.lineTo(bx + 12, botY + 42);
+              ctx.closePath();
+              ctx.fill();
+              ctx.strokeStyle = '#82d4ff';
+              ctx.lineWidth = 1.2;
+              ctx.stroke();
+            }
+            break;
+          }
+          case 'foundry': {
+            // Riveted Truss Girder Corbel Balcony
+            ctx.fillStyle = '#201814';
+            ctx.fillRect(balX, botY, balW, 15);
+            ctx.strokeStyle = '#5f4332';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(balX, botY, balW, 15);
+            // Hazard rivet rim
+            ctx.fillStyle = '#e89552';
+            for (let i = 0; i < 6; i++) {
+              const rx = balX + 8 + i * (balW - 16) / 5;
+              ctx.beginPath();
+              ctx.arc(rx, botY + 7, 2, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            // Industrial diagonal steel truss brackets
+            for (const bx of [ex.x - 12, ex.x + ex.w - 14]) {
+              ctx.fillStyle = '#16100d';
+              ctx.fillRect(bx, botY + 15, 26, 32);
+              ctx.strokeStyle = '#e8863e';
+              ctx.lineWidth = 1.6;
+              ctx.strokeRect(bx, botY + 15, 26, 32);
+              // Diagonal cross struts
+              ctx.beginPath();
+              ctx.moveTo(bx, botY + 15);
+              ctx.lineTo(bx + 26, botY + 47);
+              ctx.moveTo(bx + 26, botY + 15);
+              ctx.lineTo(bx, botY + 47);
+              ctx.stroke();
+            }
+            break;
+          }
+          case 'abyss': {
+            // Twisted Obsidian Talon Corbel Balcony
+            ctx.fillStyle = '#1d1421';
+            ctx.fillRect(balX, botY, balW, 14);
+            ctx.strokeStyle = '#4e2f4f';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(balX, botY, balW, 14);
+            // Void fissure veins
+            ctx.strokeStyle = hexToRgba(pal.sigil, 0.7);
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(balX + 12, botY + 7);
+            ctx.lineTo(cx, botY + 4);
+            ctx.lineTo(balX + balW - 12, botY + 8);
+            ctx.stroke();
+            // Inward-curving obsidian talons
+            for (const [bx, isLeft] of [[ex.x - 12, true], [ex.x + ex.w - 12, false]] as [number, boolean][]) {
+              ctx.fillStyle = '#110a14';
+              ctx.beginPath();
+              ctx.moveTo(bx, botY + 14);
+              ctx.lineTo(bx + 24, botY + 14);
+              const tipX = isLeft ? bx + 30 : bx - 6;
+              ctx.quadraticCurveTo(isLeft ? bx + 16 : bx + 8, botY + 36, tipX, botY + 48);
+              ctx.quadraticCurveTo(isLeft ? bx + 6 : bx + 18, botY + 32, bx, botY + 14);
+              ctx.closePath();
+              ctx.fill();
+              ctx.strokeStyle = pal.trim;
+              ctx.lineWidth = 1.2;
+              ctx.stroke();
+            }
+            break;
+          }
+          case 'crown': {
+            // Corinthian Acanthus Leaf Scroll Volute Balcony
+            ctx.fillStyle = '#2c251c';
+            ctx.fillRect(balX - 4, botY, balW + 8, 16);
+            ctx.strokeStyle = '#edd078';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(balX - 4, botY, balW + 8, 16);
+            // Gilded frieze beading
+            ctx.fillStyle = '#fff0ba';
+            for (let i = 0; i < 7; i++) {
+              const fx = balX + 6 + i * (balW - 12) / 6;
+              ctx.beginPath();
+              ctx.arc(fx, botY + 8, 2.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            // S-curve scroll volute brackets
+            for (const bx of [ex.x - 14, ex.x + ex.w - 10]) {
+              ctx.fillStyle = '#1c1712';
+              ctx.beginPath();
+              ctx.moveTo(bx, botY + 16);
+              ctx.lineTo(bx + 24, botY + 16);
+              ctx.bezierCurveTo(bx + 22, botY + 32, bx + 16, botY + 40, bx + 12, botY + 46);
+              ctx.bezierCurveTo(bx + 4, botY + 36, bx + 2, botY + 26, bx, botY + 16);
+              ctx.closePath();
+              ctx.fill();
+              ctx.strokeStyle = '#edd078';
+              ctx.lineWidth = 1.5;
+              ctx.stroke();
+              // Rosette patera medallion
+              ctx.fillStyle = '#f7dc8d';
+              ctx.beginPath();
+              ctx.arc(bx + 12, botY + 28, 4, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            break;
+          }
+        }
+      } else {
+        // Grounded Solid Plinth Foundation (No Floating Ledge)
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+        ctx.beginPath();
+        ctx.ellipse(cx, botY + 2, hw + 24, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+
         ctx.fillStyle = pal.stoneLight;
-        ctx.fillRect(px - 3, gateTopY + 20, 18, 7);
-        ctx.strokeRect(px - 3, gateTopY + 20, 18, 7);
+        ctx.strokeStyle = '#090705';
+        ctx.lineWidth = 2;
+        ctx.fillRect(ex.x - 18, botY - 7, ex.w + 36, 12);
+        ctx.strokeRect(ex.x - 18, botY - 7, ex.w + 36, 12);
+
+        // Biome-matched plinth inlay
+        ctx.fillStyle = pal.stone;
+        ctx.fillRect(ex.x - 12, botY - 5, ex.w + 24, 8);
       }
 
-      // 4. Stepped Gothic stone arch outer frame
+      // 3. Biome-Specific Flanking Pilasters & Columns
+      const colW = 14;
+      const leftColX = ex.x - colW;
+      const rightColX = ex.x + ex.w;
+      const colTopY = gateTopY + 22;
+      const colH = botY - colTopY;
+
+      for (const px of [leftColX, rightColX]) {
+        switch (destThemeId) {
+          case 'stone': {
+            // Heavy ashlar stone columns with block mortar lines
+            ctx.fillStyle = pal.stone;
+            ctx.fillRect(px, colTopY, colW, colH);
+            ctx.strokeStyle = pal.stoneLight;
+            ctx.lineWidth = 1.6;
+            ctx.strokeRect(px, colTopY, colW, colH);
+            for (let yOff = 18; yOff < colH - 10; yOff += 22) {
+              ctx.beginPath();
+              ctx.moveTo(px, colTopY + yOff);
+              ctx.lineTo(px + colW, colTopY + yOff);
+              ctx.stroke();
+            }
+            // Capital
+            ctx.fillStyle = pal.stoneLight;
+            ctx.fillRect(px - 3, colTopY - 6, colW + 6, 8);
+            ctx.strokeRect(px - 3, colTopY - 6, colW + 6, 8);
+            break;
+          }
+          case 'crypt': {
+            // Slender fluted gothic columns with flickering candle sconces
+            ctx.fillStyle = pal.stone;
+            ctx.fillRect(px, colTopY, colW, colH);
+            ctx.strokeStyle = pal.trim;
+            ctx.lineWidth = 1.2;
+            ctx.strokeRect(px, colTopY, colW, colH);
+            // Fluted grooves
+            ctx.beginPath();
+            ctx.moveTo(px + 4, colTopY);
+            ctx.lineTo(px + 4, colTopY + colH);
+            ctx.moveTo(px + 10, colTopY);
+            ctx.lineTo(px + 10, colTopY + colH);
+            ctx.stroke();
+            // Candle sconce at capital
+            ctx.fillStyle = '#66502c';
+            ctx.fillRect(px - 2, colTopY - 7, colW + 4, 8);
+            ctx.fillStyle = '#ffd97a';
+            const flamePulse = Math.sin(this.ambientTime * 9 + px) * 1.5;
+            ctx.beginPath();
+            ctx.ellipse(px + colW * 0.5, colTopY - 11, 2.5, 4 + flamePulse, 0, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+          }
+          case 'frost': {
+            // Hexagonal silver rime pillars with spired crystal capitals
+            ctx.fillStyle = pal.stone;
+            ctx.fillRect(px, colTopY, colW, colH);
+            ctx.strokeStyle = '#9cd6f5';
+            ctx.lineWidth = 1.4;
+            ctx.strokeRect(px, colTopY, colW, colH);
+            // Frost rime facet line
+            ctx.strokeStyle = '#d6f2ff';
+            ctx.beginPath();
+            ctx.moveTo(px + colW * 0.5, colTopY);
+            ctx.lineTo(px + colW * 0.5, colTopY + colH);
+            ctx.stroke();
+            // Spired crystal capital
+            ctx.fillStyle = '#49637a';
+            ctx.fillRect(px - 2, colTopY - 6, colW + 4, 7);
+            ctx.fillStyle = '#d6f2ff';
+            ctx.beginPath();
+            ctx.moveTo(px - 2, colTopY - 6);
+            ctx.lineTo(px + colW * 0.5, colTopY - 15);
+            ctx.lineTo(px + colW + 2, colTopY - 6);
+            ctx.closePath();
+            ctx.fill();
+            break;
+          }
+          case 'foundry': {
+            // Cylindrical industrial steam pipes with bolted flange joints & gauge
+            ctx.fillStyle = '#221711';
+            ctx.fillRect(px, colTopY, colW, colH);
+            ctx.strokeStyle = '#e8863e';
+            ctx.lineWidth = 1.6;
+            ctx.strokeRect(px, colTopY, colW, colH);
+            // Flanged pipe joints
+            for (let yOff = 16; yOff < colH; yOff += 28) {
+              ctx.fillStyle = '#5f4332';
+              ctx.fillRect(px - 2, colTopY + yOff - 3, colW + 4, 6);
+              ctx.strokeStyle = '#e89552';
+              ctx.strokeRect(px - 2, colTopY + yOff - 3, colW + 4, 6);
+            }
+            // Capital cap
+            ctx.fillStyle = '#4d2b1b';
+            ctx.fillRect(px - 3, colTopY - 6, colW + 6, 8);
+            // Pressure gauge on left column
+            if (px === leftColX) {
+              ctx.fillStyle = '#e89552';
+              ctx.beginPath();
+              ctx.arc(px - 6, colTopY + 24, 5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#1c120c';
+              ctx.beginPath();
+              ctx.arc(px - 6, colTopY + 24, 3, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            break;
+          }
+          case 'abyss': {
+            // Twisted basalt tendril pillars with glowing purple fissure veins
+            ctx.fillStyle = '#180f1c';
+            ctx.fillRect(px, colTopY, colW, colH);
+            ctx.strokeStyle = pal.stoneLight;
+            ctx.lineWidth = 1.6;
+            ctx.strokeRect(px, colTopY, colW, colH);
+            // Spiraling purple fissure vein
+            ctx.strokeStyle = hexToRgba(pal.sigil, 0.75);
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(px + 2, colTopY + colH);
+            for (let yOff = colH - 10; yOff >= 0; yOff -= 14) {
+              const xSine = px + colW * 0.5 + Math.sin(yOff * 0.3) * 4;
+              ctx.lineTo(xSine, colTopY + yOff);
+            }
+            ctx.stroke();
+            // Horned capital
+            ctx.fillStyle = '#4e2f4f';
+            ctx.beginPath();
+            ctx.moveTo(px - 3, colTopY + 2);
+            ctx.lineTo(px - 6, colTopY - 10);
+            ctx.lineTo(px + colW * 0.5, colTopY - 5);
+            ctx.lineTo(px + colW + 6, colTopY - 10);
+            ctx.lineTo(px + colW + 3, colTopY + 2);
+            ctx.closePath();
+            ctx.fill();
+            break;
+          }
+          case 'crown': {
+            // Classical fluted marble pilasters with gold acanthus capitals
+            ctx.fillStyle = '#2c251c';
+            ctx.fillRect(px, colTopY, colW, colH);
+            ctx.strokeStyle = '#edd078';
+            ctx.lineWidth = 1.6;
+            ctx.strokeRect(px, colTopY, colW, colH);
+            // Triple fluting
+            for (let f = 3; f <= 11; f += 4) {
+              ctx.strokeStyle = '#fff0ba';
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(px + f, colTopY + 4);
+              ctx.lineTo(px + f, colTopY + colH - 4);
+              ctx.stroke();
+            }
+            // Ornate gold capital with acanthus bell
+            ctx.fillStyle = '#edd078';
+            ctx.fillRect(px - 3, colTopY - 7, colW + 6, 9);
+            ctx.strokeStyle = '#fff0ba';
+            ctx.strokeRect(px - 3, colTopY - 7, colW + 6, 9);
+            ctx.fillStyle = '#f7dc8d';
+            ctx.beginPath();
+            ctx.arc(px + colW * 0.5, colTopY - 7, 3, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+          }
+        }
+      }
+
+      // 4. Biome Outer Arch Frame Geometry (Distinct Silhouettes)
       ctx.fillStyle = '#090705';
-      ctx.beginPath();
-      ctx.moveTo(ex.x - 4, botY - 6);
-      ctx.lineTo(ex.x - 4, gateTopY + 34);
-      ctx.quadraticCurveTo(ex.x - 4, gateTopY, cx, gateTopY - 14);
-      ctx.quadraticCurveTo(ex.x + ex.w + 4, gateTopY, ex.x + ex.w + 4, gateTopY + 34);
-      ctx.lineTo(ex.x + ex.w + 4, botY - 6);
-      ctx.closePath();
+      this.buildBiomeArchPath(ctx, destThemeId, ex.x - 6, ex.x + ex.w + 6, gateTopY - 6, botY);
       ctx.fill();
       ctx.strokeStyle = blocked ? '#524840' : pal.stoneLight;
       ctx.lineWidth = 5;
       ctx.stroke();
       ctx.strokeStyle = blocked ? '#2b241f' : pal.trim;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.6;
       ctx.stroke();
 
-      // Keystone jewel at arch apex
-      ctx.fillStyle = sealedByBoss ? '#e0584a' : pal.trim;
-      ctx.beginPath();
-      ctx.moveTo(cx - 5, gateTopY - 17);
-      ctx.lineTo(cx + 5, gateTopY - 17);
-      ctx.lineTo(cx + 3, gateTopY - 6);
-      ctx.lineTo(cx - 3, gateTopY - 6);
-      ctx.closePath();
-      ctx.fill();
-
-      // 5. Clipped interior: volumetric light shaft + riveted sliding double doors + seals
+      // Keystone / Apex Finial Ornament
       ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(ex.x, botY - 6);
-      ctx.lineTo(ex.x, gateTopY + 34);
-      ctx.quadraticCurveTo(ex.x, gateTopY + 2, cx, gateTopY - 10);
-      ctx.quadraticCurveTo(ex.x + ex.w, gateTopY + 2, ex.x + ex.w, gateTopY + 34);
-      ctx.lineTo(ex.x + ex.w, botY - 6);
-      ctx.closePath();
+      switch (destThemeId) {
+        case 'stone': {
+          // Weathered stone keystone with sun emblem
+          ctx.fillStyle = sealedByBoss ? '#e0584a' : pal.trim;
+          ctx.beginPath();
+          ctx.moveTo(cx - 6, gateTopY - 18);
+          ctx.lineTo(cx + 6, gateTopY - 18);
+          ctx.lineTo(cx + 4, gateTopY - 6);
+          ctx.lineTo(cx - 4, gateTopY - 6);
+          ctx.closePath();
+          ctx.fill();
+          break;
+        }
+        case 'crypt': {
+          // Wax seal medallion with hanging tallow drop
+          ctx.fillStyle = sealedByBoss ? '#e0584a' : '#ffd97a';
+          ctx.beginPath();
+          ctx.arc(cx, gateTopY - 15, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.moveTo(cx - 2, gateTopY - 9);
+          ctx.lineTo(cx, gateTopY - 4);
+          ctx.lineTo(cx + 2, gateTopY - 9);
+          ctx.closePath();
+          ctx.fill();
+          break;
+        }
+        case 'frost': {
+          // Sharp 8-facet cyan ice crystal gem
+          ctx.fillStyle = sealedByBoss ? '#e0584a' : '#d6f2ff';
+          ctx.beginPath();
+          ctx.moveTo(cx, gateTopY - 26);
+          ctx.lineTo(cx + 6, gateTopY - 16);
+          ctx.lineTo(cx, gateTopY - 8);
+          ctx.lineTo(cx - 6, gateTopY - 16);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = '#82d4ff';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          break;
+        }
+        case 'foundry': {
+          // Hexagonal bronze boiler nut with steam vent notches
+          ctx.fillStyle = sealedByBoss ? '#e0584a' : '#e89552';
+          ctx.beginPath();
+          for (let i = 0; i < 6; i++) {
+            const a = (i * Math.PI) / 3;
+            const px = cx + Math.cos(a) * 7;
+            const py = gateTopY - 12 + Math.sin(a) * 7;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#1c110b';
+          ctx.beginPath();
+          ctx.arc(cx, gateTopY - 12, 3, 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        }
+        case 'abyss': {
+          // Jagged dark purple void diamond eye
+          ctx.fillStyle = sealedByBoss ? '#e0584a' : '#f08ab5';
+          ctx.beginPath();
+          ctx.moveTo(cx, gateTopY - 22);
+          ctx.lineTo(cx + 7, gateTopY - 12);
+          ctx.lineTo(cx, gateTopY - 4);
+          ctx.lineTo(cx - 7, gateTopY - 12);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#140a15';
+          ctx.beginPath();
+          ctx.arc(cx, gateTopY - 12, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        }
+        case 'crown': {
+          // Radiant golden imperial crown medallion
+          ctx.fillStyle = sealedByBoss ? '#e0584a' : '#fff0ba';
+          ctx.beginPath();
+          ctx.arc(cx, gateTopY - 22, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#edd078';
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+          for (let i = 0; i < 6; i++) {
+            const a = (i * Math.PI) / 3;
+            ctx.beginPath();
+            ctx.moveTo(cx + Math.cos(a) * 7, gateTopY - 22 + Math.sin(a) * 7);
+            ctx.lineTo(cx + Math.cos(a) * 11, gateTopY - 22 + Math.sin(a) * 11);
+            ctx.stroke();
+          }
+          break;
+        }
+      }
+      ctx.restore();
+
+      // 5. Clipped Interior: Volumetric light shaft + Biome Sliding Double Doors + Seals
+      ctx.save();
+      this.buildBiomeArchPath(ctx, destThemeId, ex.x, ex.x + ex.w, gateTopY, botY - 2);
       ctx.clip();
 
-      // Bright interior light portal & volumetric shaft when unlatching/opening
+      // Interior light shaft portal
       const seamAlpha = blocked ? 0.08 : 0.25 + sigilIgnition * 0.4 + doorOpenFrac * 0.5;
       const pGrad = ctx.createLinearGradient(cx - hw, gateTopY, cx + hw, gateTopY);
       pGrad.addColorStop(0, 'rgba(0,0,0,0)');
@@ -11490,11 +13575,12 @@ export class SoulsEngine {
         }
       }
 
-      // Riveted double sliding gate leaves
+      // Biome-specific sliding double gate leaves
       const eased = 1 - Math.pow(1 - doorOpenFrac, 3);
       const slideOffset = (hw + 2) * 0.92 * eased;
       const leftLeafX = cx - (hw + 1) - slideOffset;
       const rightLeafX = cx + slideOffset;
+
       for (const lx of [leftLeafX, rightLeafX]) {
         const leafGrad = ctx.createLinearGradient(lx, gateTopY, lx + hw + 1, gateTopY);
         leafGrad.addColorStop(0, pal.doorB);
@@ -11503,24 +13589,101 @@ export class SoulsEngine {
         ctx.fillStyle = leafGrad;
         ctx.fillRect(lx, gateTopY - 12, hw + 1, gateH + 10);
 
-        // Horizontal forged iron bands & brass/steel rivets
-        ctx.strokeStyle = blocked ? 'rgba(130, 118, 108, 0.45)' : hexToRgba(pal.trim, 0.72);
-        ctx.lineWidth = 2.2;
-        const band1Y = gateTopY + gateH * 0.36;
-        const band2Y = gateTopY + gateH * 0.72;
-        ctx.beginPath();
-        ctx.moveTo(lx + 2, band1Y);
-        ctx.lineTo(lx + hw - 1, band1Y);
-        ctx.moveTo(lx + 2, band2Y);
-        ctx.lineTo(lx + hw - 1, band2Y);
-        ctx.stroke();
-
-        ctx.fillStyle = blocked ? '#7d7369' : pal.sigil;
-        for (const ry of [band1Y, band2Y]) {
-          ctx.beginPath();
-          ctx.arc(lx + 7, ry, 1.5, 0, Math.PI * 2);
-          ctx.arc(lx + hw - 6, ry, 1.5, 0, Math.PI * 2);
-          ctx.fill();
+        // Biome surface styling per leaf
+        switch (destThemeId) {
+          case 'stone': {
+            // Weathered vertical timber planks & horizontal hammered bronze straps
+            ctx.strokeStyle = blocked ? 'rgba(130, 118, 108, 0.45)' : hexToRgba(pal.trim, 0.72);
+            ctx.lineWidth = 2.2;
+            const b1 = gateTopY + gateH * 0.35;
+            const b2 = gateTopY + gateH * 0.72;
+            ctx.beginPath();
+            ctx.moveTo(lx + 2, b1);
+            ctx.lineTo(lx + hw - 1, b1);
+            ctx.moveTo(lx + 2, b2);
+            ctx.lineTo(lx + hw - 1, b2);
+            ctx.stroke();
+            // Square iron studs
+            ctx.fillStyle = blocked ? '#7d7369' : pal.sigil;
+            for (const by of [b1, b2]) {
+              ctx.fillRect(lx + 5, by - 2, 4, 4);
+              ctx.fillRect(lx + hw - 9, by - 2, 4, 4);
+            }
+            break;
+          }
+          case 'crypt': {
+            // Wrought gothic iron lattice bars & center beeswax drips
+            ctx.strokeStyle = blocked ? 'rgba(130, 118, 108, 0.45)' : hexToRgba(pal.trim, 0.65);
+            ctx.lineWidth = 1.8;
+            for (let bx = lx + 8; bx < lx + hw - 4; bx += 12) {
+              ctx.beginPath();
+              ctx.moveTo(bx, gateTopY);
+              ctx.lineTo(bx, botY);
+              ctx.stroke();
+            }
+            // Center seam wax drip lines
+            ctx.fillStyle = '#ffd97a';
+            ctx.fillRect(lx === leftLeafX ? lx + hw - 2 : lx, gateTopY + gateH * 0.25, 2, gateH * 0.45);
+            break;
+          }
+          case 'frost': {
+            // Ice-chiseled slate plates with diagonal frosty rime veins
+            ctx.strokeStyle = blocked ? 'rgba(130, 118, 108, 0.45)' : hexToRgba('#d6f2ff', 0.65);
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(lx + 3, gateTopY + gateH * 0.2);
+            ctx.lineTo(lx + hw - 3, gateTopY + gateH * 0.5);
+            ctx.moveTo(lx + 3, gateTopY + gateH * 0.55);
+            ctx.lineTo(lx + hw - 3, gateTopY + gateH * 0.85);
+            ctx.stroke();
+            // Silver crystal rivets
+            ctx.fillStyle = '#82d4ff';
+            ctx.beginPath();
+            ctx.arc(lx + 8, gateTopY + gateH * 0.35, 2, 0, Math.PI * 2);
+            ctx.arc(lx + hw - 8, gateTopY + gateH * 0.65, 2, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+          }
+          case 'foundry': {
+            // Riveted boiler steel plates with 3 vertical glowing thermal heat vent slots
+            ctx.strokeStyle = blocked ? 'rgba(130, 118, 108, 0.45)' : '#e8863e';
+            ctx.lineWidth = 2.4;
+            ctx.strokeRect(lx + 4, gateTopY + gateH * 0.18, hw - 8, gateH * 0.68);
+            // Glowing heat vent slots
+            const ventPulse = 0.55 + Math.sin(this.ambientTime * 6 + lx) * 0.3;
+            ctx.fillStyle = hexToRgba('#ff8a3d', ventPulse);
+            for (let v = 0; v < 3; v++) {
+              ctx.fillRect(lx + 10 + v * ((hw - 20) / 2), gateTopY + gateH * 0.38, 3, gateH * 0.24);
+            }
+            break;
+          }
+          case 'abyss': {
+            // Obsidian void monolith panels with carved glowing abyssal runes
+            ctx.strokeStyle = blocked ? 'rgba(130, 118, 108, 0.45)' : hexToRgba(pal.sigil, 0.6);
+            ctx.lineWidth = 1.5;
+            const runePulse = 0.4 + Math.sin(this.ambientTime * 4 + lx) * 0.25;
+            ctx.fillStyle = hexToRgba(pal.sigil, runePulse);
+            for (let r = 0; r < 3; r++) {
+              const ry = gateTopY + gateH * (0.28 + r * 0.22);
+              ctx.beginPath();
+              ctx.arc(lx + hw * 0.5, ry, 3.5, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.fillRect(lx + hw * 0.5 - 1.5, ry - 1.5, 3, 3);
+            }
+            break;
+          }
+          case 'crown': {
+            // Polished ivory/gold double portal panels with engraved filigree arches
+            ctx.strokeStyle = blocked ? 'rgba(130, 118, 108, 0.45)' : '#edd078';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(lx + 4, gateTopY + gateH * 0.18, hw - 8, gateH * 0.68);
+            // Filigree rosette
+            ctx.fillStyle = '#fff0ba';
+            ctx.beginPath();
+            ctx.arc(lx + hw * 0.5, gateTopY + gateH * 0.52, 5, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+          }
         }
       }
 
@@ -11531,12 +13694,12 @@ export class SoulsEngine {
         destThemeId,
         cx,
         gateTopY + gateH * 0.54,
-        Math.min(13, hw * 0.45) * (1 + sigilIgnition * 0.15),
+        Math.min(14, hw * 0.46) * (1 + sigilIgnition * 0.15),
         sealedByBoss ? '#e0584a' : pal.sigil,
         sigilAlpha * (1 - eased * 0.65)
       );
 
-      // Boss gate or combat-locked crossed ceremonial iron chains & crimson seal
+      // Boss gate or combat-locked crossed ceremonial iron chains & seal
       if (blocked || (isBossGate && doorOpenFrac < 0.35)) {
         ctx.strokeStyle = sealedByBoss ? 'rgba(224, 88, 74, 0.88)' : isBossGate ? 'rgba(224, 152, 84, 0.72)' : 'rgba(130, 118, 108, 0.7)';
         ctx.lineWidth = 2.8;
@@ -11561,7 +13724,7 @@ export class SoulsEngine {
       }
       ctx.restore();
 
-      // Volumetric light shaft spilling onto floor during door opening animation
+      // Volumetric light shaft spilling onto balcony/floor during door opening animation
       if (isOpeningThisExit && doorOpenFrac > 0.05) {
         const shaftGrad = ctx.createLinearGradient(cx, gateTopY + 12, cx, botY + 16);
         shaftGrad.addColorStop(0, hexToRgba(pal.lightShaft, 0.38 * doorOpenFrac));
@@ -11576,7 +13739,7 @@ export class SoulsEngine {
         ctx.fill();
       }
 
-      // Subtle apex chevron when unlocked & near, or compact combat-lock warning when boss active
+      // Subtle apex chevron when unlocked & near, or compact sealed status badge when locked/blocked
       if (!blocked && this.interactPrompt?.kind === 'door' && this.interactPrompt.id === (ex.doorId ?? ex.id)) {
         const floatY = gateTopY - 24 + Math.sin(this.ambientTime * 5) * 2.5;
         ctx.save();
@@ -11588,16 +13751,31 @@ export class SoulsEngine {
         ctx.closePath();
         ctx.fill();
         ctx.restore();
-      } else if (sealedByBoss && Math.abs(this.player.x - cx) < hw + 85) {
+      } else if (
+        blocked &&
+        Math.abs(this.player.x - cx) < Math.max(hw + 60, 90) &&
+        this.player.y >= botY - 68 &&
+        this.player.y <= botY + 40
+      ) {
+        const lang = this.save.language ?? 'en';
+        const lbl = sealedByBoss
+          ? menu.defeatBossFirst
+          : lockedByKey && ex.requiresKey
+            ? `${menu.doorLockedNote} · ${getKeyLabel(lang, ex.requiresKey)}`
+            : lockedBySc && ex.shortcutId
+              ? `${menu.doorLockedNote} · ${getShortcutShortHint(ex.shortcutId, lang)}`
+              : menu.doorLockedNote;
         ctx.save();
         ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(24, 10, 10, 0.86)';
-        const lbl = menu.defeatBossFirst;
-        const tw = ctx.measureText(lbl).width + 14;
-        ctx.fillRect(cx - tw * 0.5, gateTopY - 34, tw, 17);
-        ctx.fillStyle = '#fca5a5';
-        ctx.fillText(lbl, cx, gateTopY - 22);
+        ctx.fillStyle = 'rgba(24, 10, 10, 0.88)';
+        const tw = ctx.measureText(lbl).width + 16;
+        ctx.fillRect(cx - tw * 0.5, gateTopY - 36, tw, 18);
+        ctx.strokeStyle = sealedByBoss ? 'rgba(224, 88, 74, 0.7)' : 'rgba(245, 185, 113, 0.65)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cx - tw * 0.5, gateTopY - 36, tw, 18);
+        ctx.fillStyle = sealedByBoss ? '#fca5a5' : '#fde68a';
+        ctx.fillText(lbl, cx, gateTopY - 23);
         ctx.restore();
       }
       ctx.restore();
@@ -11651,6 +13829,95 @@ export class SoulsEngine {
       ctx.moveTo(x - 8, GROUND_Y - 26);
       ctx.quadraticCurveTo(x, GROUND_Y - 56, x + 8, GROUND_Y - 26);
       ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private getRoomCheckpoint(roomId: string): { x: number; labelEn: string; labelAr: string } | undefined {
+    const manual = AUTO_CHECKPOINTS[roomId];
+    if (manual) return manual;
+    const room = this.currentRoom.id === roomId ? this.currentRoom : getRoomById(roomId);
+    if (room && typeof room.checkpointX === 'number') {
+      return {
+        x: room.checkpointX,
+        labelEn: room.checkpointLabelEn ?? room.name,
+        labelAr: room.checkpointLabelAr ?? room.name,
+      };
+    }
+    return undefined;
+  }
+
+  private updateAutoCheckpoints(): void {
+    const roomId = this.currentRoom.id;
+    const cp = this.getRoomCheckpoint(roomId);
+    if (!cp) return;
+    const p = this.player;
+    if (Math.abs(p.x - cp.x) <= 68 && Math.abs(p.y - GROUND_Y) <= 46) {
+      if (this.save.checkpointRoomId !== roomId || Math.abs((this.save.checkpointX ?? -9999) - cp.x) > 8) {
+        this.save = {
+          ...this.save,
+          checkpointRoomId: roomId,
+          checkpointX: cp.x,
+        };
+        this.callbacks.onCheckpointReached?.(roomId, cp.x);
+        this.spawnSparks(cp.x, GROUND_Y - 26, 20, '#38bdf8', 65, 190, 90);
+        this.spawnShockRing(cp.x, GROUND_Y - 18, 66, '#7dd3fc', 3, 0.28);
+        soundEngine.playPickup();
+        const label = this.save.language === 'ar' ? cp.labelAr : cp.labelEn;
+        this.activeToast = { id: this.nextToastId++, kind: 'checkpoint', amount: 1, label };
+        this.toastTimer = 2.8;
+      }
+    }
+  }
+
+  private drawAutoCheckpoints(ctx: CanvasRenderingContext2D): void {
+    const cp = this.getRoomCheckpoint(this.currentRoom.id);
+    if (!cp) return;
+    const x = cp.x;
+    const lit = this.save.checkpointRoomId === this.currentRoom.id;
+    const pulse = 0.85 + Math.sin(this.ambientTime * 7) * 0.15;
+
+    ctx.save();
+    // Subtle ground ember cairn & marker blade
+    if (lit) {
+      const glow = ctx.createRadialGradient(x, GROUND_Y - 22, 4, x, GROUND_Y - 22, 68 * pulse);
+      glow.addColorStop(0, 'rgba(56, 189, 248, 0.34)');
+      glow.addColorStop(0.55, 'rgba(245, 158, 11, 0.14)');
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(x, GROUND_Y - 22, 68 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Cairn base stones
+    ctx.fillStyle = '#1e242b';
+    ctx.beginPath();
+    ctx.ellipse(x, GROUND_Y - 4, 22, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(x - 12, GROUND_Y - 10, 24, 6);
+
+    // Embedded dagger hilt / lantern rod
+    ctx.fillStyle = lit ? '#bae6fd' : '#64748b';
+    ctx.fillRect(x - 1.5, GROUND_Y - 42, 3, 32);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(x - 7, GROUND_Y - 32, 14, 3);
+
+    // Flame wisp when ignited
+    if (lit) {
+      const sway = Math.sin(this.ambientTime * 10) * 2.5;
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(x - 6, GROUND_Y - 10);
+      ctx.quadraticCurveTo(x - 4, GROUND_Y - 28, x + sway, GROUND_Y - 38);
+      ctx.quadraticCurveTo(x + 5, GROUND_Y - 26, x + 6, GROUND_Y - 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.beginPath();
+      ctx.arc(x + sway * 0.4, GROUND_Y - 20, 3.2, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -11747,48 +14014,126 @@ export class SoulsEngine {
   }
 
   private drawProps(ctx: CanvasRenderingContext2D): void {
+    const [visL, visR] = this.getVisibleXRange(120);
     for (const pr of this.props) {
-      if (pr.broken) continue;
+      if (pr.broken || pr.x < visL || pr.x > visR) continue;
+      const py = pr.y;
       ctx.save();
+      // Grounded ambient contact shadow for every prop
+      ctx.fillStyle = 'rgba(0,0,0,0.46)';
+      ctx.beginPath();
+      ctx.ellipse(pr.x, py + 1.5, pr.kind === 'crate' ? 19 : 14, 4.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
       if (pr.kind === 'urn') {
-        ctx.fillStyle = '#5c4e42';
+        // Amphora base plinth
+        ctx.fillStyle = '#3c322a';
+        ctx.fillRect(pr.x - 8, py - 4, 16, 4);
+        // Sculpted ceramic vessel body
+        const urnGrad = ctx.createLinearGradient(pr.x - 11, 0, pr.x + 11, 0);
+        urnGrad.addColorStop(0, '#3e332b');
+        urnGrad.addColorStop(0.38, '#7a6654');
+        urnGrad.addColorStop(1, '#2b221c');
+        ctx.fillStyle = urnGrad;
         ctx.beginPath();
-        ctx.ellipse(pr.x, pr.y - 12, 11, 13, 0, 0, Math.PI * 2);
+        ctx.ellipse(pr.x, py - 14, 11, 11.5, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#7c6a58';
-        ctx.fillRect(pr.x - 7, pr.y - 28, 14, 5);
-      } else if (pr.kind === 'reliquary') {
-        ctx.fillStyle = '#3d3024';
-        ctx.fillRect(pr.x - 13, pr.y - 34, 26, 34);
-        ctx.strokeStyle = '#c7a45a';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(pr.x - 13, pr.y - 34, 26, 34);
-        ctx.fillStyle = '#f5b971';
-        ctx.fillRect(pr.x - 3, pr.y - 22, 6, 10);
-      } else if (pr.kind === 'candelabra') {
-        ctx.fillStyle = '#403830';
-        ctx.fillRect(pr.x - 3, pr.y - 42, 6, 42);
-        ctx.fillRect(pr.x - 13, pr.y - 34, 26, 4);
-        ctx.fillStyle = '#ffcf70';
+        // Neck & flared lip rim
+        ctx.fillStyle = '#4e4137';
+        ctx.fillRect(pr.x - 5.5, py - 27, 11, 6);
+        ctx.fillStyle = '#8b7662';
+        ctx.fillRect(pr.x - 7.5, py - 30, 15, 3.5);
+        // Subtle gilded band
+        ctx.strokeStyle = 'rgba(218, 178, 108, 0.48)';
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.arc(pr.x, pr.y - 46, 4, 0, Math.PI * 2);
-        ctx.arc(pr.x - 11, pr.y - 38, 3.5, 0, Math.PI * 2);
-        ctx.arc(pr.x + 11, pr.y - 38, 3.5, 0, Math.PI * 2);
+        ctx.moveTo(pr.x - 10, py - 14);
+        ctx.lineTo(pr.x + 10, py - 14);
+        ctx.stroke();
+      } else if (pr.kind === 'reliquary') {
+        // Stepped stone pedestal base
+        ctx.fillStyle = '#2d251e';
+        ctx.fillRect(pr.x - 16, py - 5, 32, 5);
+        // Carved cabinet body
+        ctx.fillStyle = '#3b2e22';
+        ctx.fillRect(pr.x - 13, py - 34, 26, 29);
+        ctx.strokeStyle = '#c7a45a';
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(pr.x - 13, py - 34, 26, 29);
+        // Peaked cap
+        ctx.fillStyle = '#53412f';
+        ctx.beginPath();
+        ctx.moveTo(pr.x - 15, py - 34);
+        ctx.lineTo(pr.x, py - 42);
+        ctx.lineTo(pr.x + 15, py - 34);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Glowing amber core window
+        ctx.fillStyle = '#f5b971';
+        ctx.fillRect(pr.x - 3, py - 25, 6, 11);
+      } else if (pr.kind === 'candelabra') {
+        // Weighted flared tripod base
+        ctx.fillStyle = '#2d2723';
+        ctx.beginPath();
+        ctx.moveTo(pr.x - 11, py);
+        ctx.lineTo(pr.x - 4, py - 7);
+        ctx.lineTo(pr.x + 4, py - 7);
+        ctx.lineTo(pr.x + 11, py);
+        ctx.closePath();
+        ctx.fill();
+        // Fluted stem & crossbars
+        ctx.fillStyle = '#4f4438';
+        ctx.fillRect(pr.x - 2.5, py - 42, 5, 36);
+        ctx.fillRect(pr.x - 13, py - 34, 26, 3.5);
+        // Wax cups
+        ctx.fillStyle = '#d6c6a8';
+        ctx.fillRect(pr.x - 2, py - 44, 4, 3);
+        ctx.fillRect(pr.x - 13, py - 37, 4, 3);
+        ctx.fillRect(pr.x + 9, py - 37, 4, 3);
+        // Soft warm candlelight glow + flickering flames
+        const flicker = Math.sin(this.ambientTime * 9 + pr.x) * 1.1;
+        const glow = ctx.createRadialGradient(pr.x, py - 43, 2, pr.x, py - 43, 26);
+        glow.addColorStop(0, 'rgba(255, 210, 120, 0.34)');
+        glow.addColorStop(1, 'rgba(255, 160, 60, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(pr.x, py - 43, 26, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffe08a';
+        ctx.beginPath();
+        ctx.arc(pr.x, py - 46.5 + flicker * 0.4, 3.6, 0, Math.PI * 2);
+        ctx.arc(pr.x - 11, py - 39.5 - flicker * 0.3, 3, 0, Math.PI * 2);
+        ctx.arc(pr.x + 11, py - 39.5 + flicker * 0.3, 3, 0, Math.PI * 2);
         ctx.fill();
       } else {
+        // Reinforced timber crate with planks & iron corner bracing
         ctx.fillStyle = '#4c3a29';
-        ctx.fillRect(pr.x - 16, pr.y - 28, 32, 28);
-        ctx.strokeStyle = '#291d14';
+        ctx.fillRect(pr.x - 16, py - 28, 32, 28);
+        ctx.strokeStyle = '#241a12';
         ctx.lineWidth = 2;
-        ctx.strokeRect(pr.x - 16, pr.y - 28, 32, 28);
+        ctx.strokeRect(pr.x - 16, py - 28, 32, 28);
+        // Diagonal brace
+        ctx.strokeStyle = '#382a1e';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(pr.x - 14, py - 26);
+        ctx.lineTo(pr.x + 14, py - 2);
+        ctx.moveTo(pr.x - 14, py - 14);
+        ctx.lineTo(pr.x + 14, py - 14);
+        ctx.stroke();
+        // Top highlight rim
+        ctx.fillStyle = 'rgba(220, 190, 145, 0.16)';
+        ctx.fillRect(pr.x - 15, py - 27, 30, 3);
       }
       ctx.restore();
     }
   }
 
   private drawResourcePickups(ctx: CanvasRenderingContext2D): void {
+    const [visL, visR] = this.getVisibleXRange(100);
     for (const rn of this.resourcePickups) {
-      if (rn.collected) continue;
+      if (rn.collected || rn.x < visL || rn.x > visR) continue;
       if (rn.hiddenBehindWallId && !this.save.brokenWalls.includes(rn.hiddenBehindWallId)) continue;
       const bob = Math.sin(this.ambientTime * 3.8 + rn.x) * 6;
       const py = rn.y - 26 + bob;
@@ -11890,60 +14235,63 @@ export class SoulsEngine {
   }
 
   private drawNpcCharacters(ctx: CanvasRenderingContext2D): void {
+    const [visL, visR] = this.getVisibleXRange(180);
     for (const npc of this.roomNpcs) {
+      if (npc.x < visL || npc.x > visR) continue;
+      const ny = Math.abs(npc.y) < 4 ? this.getGroundHeightAt(npc.x).y : npc.y;
       const bob = Math.sin(this.ambientTime * 2.2 + npc.x) * 2.2;
       ctx.save();
       // Subtle lantern halo
-      const halo = ctx.createRadialGradient(npc.x, npc.y - 34, 4, npc.x, npc.y - 34, 62);
+      const halo = ctx.createRadialGradient(npc.x, ny - 34, 4, npc.x, ny - 34, 62);
       halo.addColorStop(0, hexToRgba(npc.accentColor, 0.25));
       halo.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = halo;
       ctx.beginPath();
-      ctx.arc(npc.x, npc.y - 34, 62, 0, Math.PI * 2);
+      ctx.arc(npc.x, ny - 34, 62, 0, Math.PI * 2);
       ctx.fill();
 
       // Ground shadow
       ctx.fillStyle = 'rgba(0,0,0,0.48)';
       ctx.beginPath();
-      ctx.ellipse(npc.x, npc.y + 2, 20, 5, 0, 0, Math.PI * 2);
+      ctx.ellipse(npc.x, ny + 2, 20, 5, 0, 0, Math.PI * 2);
       ctx.fill();
 
       // Role prop (anvil / pack / spear / flame sigil)
       if (npc.role === 'blacksmith') {
         ctx.fillStyle = '#363332';
-        ctx.fillRect(npc.x + 24, npc.y - 16, 24, 16);
+        ctx.fillRect(npc.x + 24, ny - 16, 24, 16);
         ctx.fillStyle = '#5c554e';
-        ctx.fillRect(npc.x + 20, npc.y - 22, 32, 7);
+        ctx.fillRect(npc.x + 20, ny - 22, 32, 7);
       } else if (npc.role === 'merchant') {
         ctx.fillStyle = '#2d2336';
-        ctx.fillRect(npc.x - 24, npc.y - 30, 14, 24);
+        ctx.fillRect(npc.x - 24, ny - 30, 14, 24);
         ctx.fillStyle = npc.accentColor;
         ctx.beginPath();
-        ctx.arc(npc.x - 18, npc.y - 34, 4.5, 0, Math.PI * 2);
+        ctx.arc(npc.x - 18, ny - 34, 4.5, 0, Math.PI * 2);
         ctx.fill();
       } else if (npc.role === 'pilgrim') {
         ctx.strokeStyle = '#9eaab8';
         ctx.lineWidth = 2.6;
         ctx.beginPath();
-        ctx.moveTo(npc.x + 18, npc.y);
-        ctx.lineTo(npc.x + 18, npc.y - 72);
+        ctx.moveTo(npc.x + 18, ny);
+        ctx.lineTo(npc.x + 18, ny - 72);
         ctx.stroke();
       } else {
         ctx.strokeStyle = npc.accentColor;
         ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(npc.x, npc.y - 68 + bob, 9, 0, Math.PI * 2);
+        ctx.arc(npc.x, ny - 68 + bob, 9, 0, Math.PI * 2);
         ctx.stroke();
       }
 
       // Cloaked figure
       ctx.fillStyle = npc.cloakColor;
       ctx.beginPath();
-      ctx.moveTo(npc.x - 16, npc.y);
-      ctx.lineTo(npc.x - 12, npc.y - 44 + bob * 0.5);
-      ctx.lineTo(npc.x, npc.y - 58 + bob * 0.5);
-      ctx.lineTo(npc.x + 12, npc.y - 44 + bob * 0.5);
-      ctx.lineTo(npc.x + 16, npc.y);
+      ctx.moveTo(npc.x - 16, ny);
+      ctx.lineTo(npc.x - 12, ny - 44 + bob * 0.5);
+      ctx.lineTo(npc.x, ny - 58 + bob * 0.5);
+      ctx.lineTo(npc.x + 12, ny - 44 + bob * 0.5);
+      ctx.lineTo(npc.x + 16, ny);
       ctx.closePath();
       ctx.fill();
       ctx.strokeStyle = '#070608';
@@ -11953,8 +14301,8 @@ export class SoulsEngine {
       // Hood & glowing eyes
       ctx.fillStyle = npc.accentColor;
       ctx.beginPath();
-      ctx.arc(npc.x - 3, npc.y - 45 + bob * 0.5, 2.1, 0, Math.PI * 2);
-      ctx.arc(npc.x + 3, npc.y - 45 + bob * 0.5, 2.1, 0, Math.PI * 2);
+      ctx.arc(npc.x - 3, ny - 45 + bob * 0.5, 2.1, 0, Math.PI * 2);
+      ctx.arc(npc.x + 3, ny - 45 + bob * 0.5, 2.1, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -11999,12 +14347,18 @@ export class SoulsEngine {
   }
 
   private drawEnemies(ctx: CanvasRenderingContext2D): void {
+    const [visL, visR] = this.getVisibleXRange(180);
     for (const e of this.enemies) {
-      if (e.dead && e.deathTimer > 0.35) continue;
+      if ((e.dead && e.deathTimer > 0.35) || e.x < visL || e.x > visR) continue;
       ctx.save();
       if (e.dead) ctx.globalAlpha = Math.max(0, 1 - e.deathTimer / 0.35);
 
       const isWindup = e.state === 'windup';
+      const isAttacking = e.state === 'attack';
+      const stride = Math.sin(this.ambientTime * 14 + e.x * 0.05) * (Math.abs(e.vx) > 10 ? 10 : 2);
+
+      const armorCol = e.elite ? '#4a3d2b' : '#332d28';
+      const trimCol = e.elite ? '#f5c784' : '#857565';
       const bodyCol =
         e.hitFlash > 0.2
           ? '#fff3dc'
@@ -12016,71 +14370,164 @@ export class SoulsEngine {
                 ? '#c47b35'
                 : '#2e2926';
 
-      // Soft ground shadow
-      ctx.fillStyle = 'rgba(0,0,0,0.42)';
+      // Soft grounded contact shadow (follows sloped floors)
+      const shadowY = e.kind === 'cinder_wisp' ? this.getGroundHeightAt(e.x).y : e.y;
+      ctx.fillStyle = 'rgba(0,0,0,0.48)';
       ctx.beginPath();
-      ctx.ellipse(e.x, GROUND_Y + 2, e.w * 0.52, 5, 0, 0, Math.PI * 2);
+      ctx.ellipse(e.x, shadowY + 1, e.w * (e.isCrawling ? 0.72 : 0.58), 5.5, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Body silhouette
-      ctx.fillStyle = bodyCol;
       if (e.kind === 'cinder_wisp') {
+        ctx.fillStyle = '#c47b35';
         ctx.beginPath();
-        ctx.arc(e.x, e.y - 17, 15, 0, Math.PI * 2);
+        ctx.arc(e.x, e.y - 20, 16 + Math.sin(this.ambientTime * 10) * 2, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#fff3c4';
         ctx.beginPath();
-        ctx.arc(e.x + e.facingDir * 4, e.y - 18, 4.5, 0, Math.PI * 2);
+        ctx.arc(e.x + e.facingDir * 4, e.y - 21, 5, 0, Math.PI * 2);
         ctx.fill();
       } else if (e.kind === 'crypt_hound') {
+        const crawlShift = e.isCrawling ? 7 : 0;
+        const bodyRy = e.isCrawling ? 8.5 : 13;
+        // Articulated beast body (flattens tightly when stalking under crawl barriers)
+        ctx.fillStyle = bodyCol;
         ctx.beginPath();
-        ctx.ellipse(e.x, e.y - 18, 22, 12, 0, 0, Math.PI * 2);
+        ctx.ellipse(e.x, e.y - (18 - crawlShift), e.isCrawling ? 27 : 24, bodyRy, 0, 0, Math.PI * 2);
         ctx.fill();
+        ctx.fillStyle = trimCol;
+        ctx.fillRect(e.x - 15, e.y - (8 - crawlShift * 0.4), 4, Math.max(4, 8 - crawlShift * 0.4) + stride * 0.25);
+        ctx.fillRect(e.x + 9, e.y - (8 - crawlShift * 0.4), 4, Math.max(4, 8 - crawlShift * 0.4) - stride * 0.25);
         ctx.fillStyle = isWindup ? '#ffcf6b' : '#f57828';
         ctx.beginPath();
-        ctx.arc(e.x + e.facingDir * 14, e.y - 21, 3.2, 0, Math.PI * 2);
+        ctx.arc(e.x + e.facingDir * 17, e.y - (22 - crawlShift * 1.15), 3.3, 0, Math.PI * 2);
         ctx.fill();
-      } else {
-        // Humanoid penitent / acolyte / sentinel knight
+      } else if (e.isCrawling) {
+        // Low hunched crawl animation strictly matching reduced ~26px clearance hitbox
+        const crawlPhase = Math.sin(this.ambientTime * 11 + e.x * 0.08) * (Math.abs(e.vx) > 6 ? 5 : 1);
+        // Trailing low cloak draped flat over back
+        ctx.fillStyle = e.elite ? '#3b1c18' : '#1d1916';
         ctx.beginPath();
-        ctx.moveTo(e.x - e.w * 0.45, e.y);
-        ctx.lineTo(e.x - e.w * 0.32, e.y - e.h * 0.72);
-        ctx.lineTo(e.x, e.y - e.h);
-        ctx.lineTo(e.x + e.w * 0.32, e.y - e.h * 0.72);
-        ctx.lineTo(e.x + e.w * 0.45, e.y);
+        ctx.moveTo(e.x - e.facingDir * 24, e.y - 3);
+        ctx.lineTo(e.x - e.facingDir * 10, e.y - 20);
+        ctx.lineTo(e.x + e.facingDir * 8, e.y - 18);
+        ctx.lineTo(e.x - e.facingDir * 18, e.y - 1);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = e.elite ? '#d9a44a' : '#6e6257';
-        ctx.lineWidth = e.elite ? 2.4 : 1.5;
+
+        // Bent crawling legs
+        ctx.strokeStyle = armorCol;
+        ctx.lineWidth = 4.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(e.x - e.facingDir * 14, e.y - 9);
+        ctx.lineTo(e.x - e.facingDir * (21 + crawlPhase * 0.6), e.y - 1);
+        ctx.moveTo(e.x - e.facingDir * 6, e.y - 8);
+        ctx.lineTo(e.x - e.facingDir * (12 - crawlPhase * 0.6), e.y - 1);
         ctx.stroke();
 
-        // Hood/visor glowing eye
-        ctx.fillStyle = isWindup ? '#e2f4ff' : '#f59e42';
+        // Horizontal crouched torso plate
+        ctx.fillStyle = bodyCol;
         ctx.beginPath();
-        ctx.arc(e.x + e.facingDir * 6, e.y - e.h * 0.78, 3.2, 0, Math.PI * 2);
+        ctx.ellipse(e.x, e.y - 13, 16, 7.5, e.facingDir * 0.14, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = trimCol;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // Reaching arm & low-held weapon scraping the floor
+        ctx.strokeStyle = '#cfd8e3';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(e.x + e.facingDir * 10, e.y - 9);
+        ctx.lineTo(e.x + e.facingDir * (isAttacking ? 38 : 28), e.y - (isAttacking ? 11 : 6));
+        ctx.stroke();
+
+        // Low-slung helm peering forward beneath the overhang
+        ctx.fillStyle = '#26221e';
+        ctx.beginPath();
+        ctx.arc(e.x + e.facingDir * 14, e.y - 16.5, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = trimCol;
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+
+        ctx.fillStyle = isWindup ? '#e2f4ff' : e.elite ? '#ffb347' : '#f59e42';
+        ctx.fillRect(e.x + e.facingDir * 17 - 3, e.y - 18, 6, 2.5);
+      } else {
+        // Fully articulated humanoid enemy (legs, torso, pauldrons, helm, cape, weapon)
+        // Billowing back cape
+        ctx.fillStyle = e.elite ? '#3b1c18' : '#1d1916';
+        ctx.beginPath();
+        ctx.moveTo(e.x - e.facingDir * 8, e.y - e.h * 0.72);
+        ctx.lineTo(e.x - e.facingDir * (22 + Math.sin(this.ambientTime * 8) * 6), e.y - e.h * 0.2);
+        ctx.lineTo(e.x - e.facingDir * 14, e.y - 2);
+        ctx.closePath();
         ctx.fill();
 
-        // Held iron blade
-        const raise = isWindup ? -18 : e.state === 'attack' ? 12 : 0;
-        ctx.strokeStyle = '#cfd8e3';
-        ctx.lineWidth = e.kind === 'sentinel_knight' ? 5 : 3;
+        // Articulated legs
+        ctx.strokeStyle = armorCol;
+        ctx.lineWidth = 5;
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(e.x + e.facingDir * 8, e.y - e.h * 0.55);
-        ctx.lineTo(e.x + e.facingDir * (e.kind === 'sentinel_knight' ? 44 : 32), e.y - e.h * 0.65 + raise);
+        ctx.moveTo(e.x - 4, e.y - 22);
+        ctx.lineTo(e.x - 8 + stride, e.y);
+        ctx.moveTo(e.x + 4, e.y - 22);
+        ctx.lineTo(e.x + 8 - stride, e.y);
+        ctx.stroke();
+
+        // Torso armor plate
+        ctx.fillStyle = bodyCol;
+        ctx.beginPath();
+        ctx.moveTo(e.x - e.w * 0.38, e.y - 18);
+        ctx.lineTo(e.x - e.w * 0.3, e.y - e.h * 0.72);
+        ctx.lineTo(e.x + e.w * 0.3, e.y - e.h * 0.72);
+        ctx.lineTo(e.x + e.w * 0.38, e.y - 18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = trimCol;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        // Shoulders & Pauldrons
+        ctx.fillStyle = trimCol;
+        ctx.fillRect(e.x - e.w * 0.44, e.y - e.h * 0.7, 8, 7);
+        ctx.fillRect(e.x + e.w * 0.3, e.y - e.h * 0.7, 8, 7);
+
+        // Articulated Head & Helm with glowing visor slit
+        ctx.fillStyle = '#26221e';
+        ctx.beginPath();
+        ctx.arc(e.x, e.y - e.h * 0.82, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = trimCol;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.fillStyle = isWindup ? '#e2f4ff' : e.elite ? '#ffb347' : '#f59e42';
+        ctx.beginPath();
+        ctx.rect(e.x + e.facingDir * 2 - 5, e.y - e.h * 0.85, 9, 3);
+        ctx.fill();
+
+        // Held weapon (sword/spear/halberd)
+        const weaponRaise = isWindup ? -22 : isAttacking ? 16 : e.crawlWaitTimer > 0 ? -8 : 0;
+        ctx.strokeStyle = '#cfd8e3';
+        ctx.lineWidth = e.kind === 'sentinel_knight' ? 5.5 : 3.5;
+        ctx.beginPath();
+        ctx.moveTo(e.x + e.facingDir * 10, e.y - e.h * 0.52);
+        ctx.lineTo(e.x + e.facingDir * (e.kind === 'sentinel_knight' ? 48 : 36), e.y - e.h * 0.62 + weaponRaise);
         ctx.stroke();
       }
 
       // Silver parry telegraph glint
       if (isWindup && e.stateTimer >= e.windupDur - 0.25) {
-        const gx = e.x + e.facingDir * 18;
+        const gx = e.x + e.facingDir * 20;
         const gy = e.y - e.h * 0.78;
         ctx.strokeStyle = '#e2f4ff';
-        ctx.lineWidth = 2.4;
+        ctx.lineWidth = 2.6;
         ctx.beginPath();
-        ctx.moveTo(gx - 12, gy);
-        ctx.lineTo(gx + 12, gy);
-        ctx.moveTo(gx, gy - 12);
-        ctx.lineTo(gx, gy + 12);
+        ctx.moveTo(gx - 13, gy);
+        ctx.lineTo(gx + 13, gy);
+        ctx.moveTo(gx, gy - 13);
+        ctx.lineTo(gx, gy + 13);
         ctx.stroke();
       }
 
@@ -12369,7 +14816,9 @@ export class SoulsEngine {
   }
 
   private drawCrawlArches(ctx: CanvasRenderingContext2D, theme: ThemePalette): void {
+    const [visL, visR] = this.getVisibleXRange(180);
     for (const arch of this.crawlArches) {
+      if (arch.x + arch.w < visL || arch.x > visR) continue;
       const h = arch.bottomY - arch.topY;
       ctx.save();
 

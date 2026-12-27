@@ -3,7 +3,7 @@ import { UiStrings } from './types';
 
 export const UI_TRANSLATIONS: Record<LanguageCode, UiStrings> = {
   en: {
-    gameTitle: 'Cinderfall',
+    gameTitle: 'Shehab Souls',
     tagline: 'Learn their patterns. Parry the glint. Roll through the fire.',
     playNow: 'Play Now',
     shrine: 'Shrine',
@@ -101,7 +101,7 @@ export const UI_TRANSLATIONS: Record<LanguageCode, UiStrings> = {
     tierDesc6: 'The burned summit where the First Flame dies.',
   },
   ar: {
-    gameTitle: 'رماد السقوط',
+    gameTitle: 'شهاب سولز',
     tagline: 'احفظ حركاتهم. صدّ الوميض. تدحرج عبر النار.',
     playNow: 'العب الآن',
     shrine: 'المزار',
@@ -199,7 +199,7 @@ export const UI_TRANSLATIONS: Record<LanguageCode, UiStrings> = {
     tierDesc6: 'القمة المحترقة حيث يخبو اللهب الأول.',
   },
   fr: {
-    gameTitle: 'Cinderfall',
+    gameTitle: 'Shehab Souls',
     tagline: 'Apprenez leurs rythmes. Parez l’éclat. Roulez dans les flammes.',
     playNow: 'Jouer',
     shrine: 'Sanctuaire',
@@ -297,7 +297,7 @@ export const UI_TRANSLATIONS: Record<LanguageCode, UiStrings> = {
     tierDesc6: 'Le sommet calciné où s’éteint la Première Flamme.',
   },
   es: {
-    gameTitle: 'Cinderfall',
+    gameTitle: 'Shehab Souls',
     tagline: 'Aprende sus patrones. Desvía el destello. Rueda entre el fuego.',
     playNow: 'Jugar',
     shrine: 'Santuario',
@@ -395,7 +395,7 @@ export const UI_TRANSLATIONS: Record<LanguageCode, UiStrings> = {
     tierDesc6: 'La cumbre calcinada donde muere la Primera Llama.',
   },
   pt: {
-    gameTitle: 'Cinderfall',
+    gameTitle: 'Shehab Souls',
     tagline: 'Aprenda os padrões. Aparar o brilho. Role através do fogo.',
     playNow: 'Jogar',
     shrine: 'Santuário',
@@ -493,7 +493,7 @@ export const UI_TRANSLATIONS: Record<LanguageCode, UiStrings> = {
     tierDesc6: 'O cume queimado onde a Primeira Chama se apaga.',
   },
   de: {
-    gameTitle: 'Cinderfall',
+    gameTitle: 'Shehab Souls',
     tagline: 'Lerne ihre Muster. Pariere das Glänzen. Rolle durch das Feuer.',
     playNow: 'Spielen',
     shrine: 'Schrein',
@@ -591,7 +591,7 @@ export const UI_TRANSLATIONS: Record<LanguageCode, UiStrings> = {
     tierDesc6: 'Der verbrannte Gipfel der Ersten Flamme.',
   },
   it: {
-    gameTitle: 'Cinderfall',
+    gameTitle: 'Shehab Souls',
     tagline: 'Impara i loro schemi. Para il bagliore. Rotola tra le fiamme.',
     playNow: 'Gioca',
     shrine: 'Santuario',
@@ -689,7 +689,7 @@ export const UI_TRANSLATIONS: Record<LanguageCode, UiStrings> = {
     tierDesc6: 'La vetta bruciata dove la Prima Fiamma muore.',
   },
   ru: {
-    gameTitle: 'Cinderfall',
+    gameTitle: 'Shehab Souls',
     tagline: 'Изучай удары. Парируй вспышку. Перекатывайся сквозь огонь.',
     playNow: 'Играть',
     shrine: 'Святилище',
@@ -787,7 +787,7 @@ export const UI_TRANSLATIONS: Record<LanguageCode, UiStrings> = {
     tierDesc6: 'Сожжённая вершина угасающего Первого Пламени.',
   },
   tr: {
-    gameTitle: 'Cinderfall',
+    gameTitle: 'Shehab Souls',
     tagline: 'Hamlelerini ezberle. Parıltıyı savuştur. Ateşin içinden yuvarlan.',
     playNow: 'Oyna',
     shrine: 'Tapınak',
@@ -885,7 +885,7 @@ export const UI_TRANSLATIONS: Record<LanguageCode, UiStrings> = {
     tierDesc6: 'İlk Alev’in söndüğü yanık zirve.',
   },
   zh: {
-    gameTitle: '余烬陨落',
+    gameTitle: 'Shehab Souls',
     tagline: '洞察招式。格挡寒芒。翻滚穿焰。',
     playNow: '开始战斗',
     shrine: '灰烬神龛',
@@ -983,7 +983,7 @@ export const UI_TRANSLATIONS: Record<LanguageCode, UiStrings> = {
     tierDesc6: '初始之火渐渐熄灭的焦灼之巅。',
   },
   ja: {
-    gameTitle: 'シンダーフォール',
+    gameTitle: 'Shehab Souls',
     tagline: '型を見極め、閃光を受け流し、炎を越えて転がれ。',
     playNow: '戦いを始める',
     shrine: '灰の祠',
@@ -1081,7 +1081,7 @@ export const UI_TRANSLATIONS: Record<LanguageCode, UiStrings> = {
     tierDesc6: '最初の炎が燃え尽きる焦熱の頂。',
   },
   ko: {
-    gameTitle: '신더폴',
+    gameTitle: 'Shehab Souls',
     tagline: '패턴을 읽고, 섬광을 쳐내며, 불길 속을 구르라.',
     playNow: '전투 시작',
     shrine: '재의 제단',

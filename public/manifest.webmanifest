@@ -1,0 +1,32 @@
+{
+  "name": "Shehab Souls",
+  "short_name": "Shehab Souls",
+  "version": "1.0.4",
+  "description": "A mobile-first dark-fantasy Souls-like action RPG featuring 30 multi-phase boss fights, parry and dodge-roll combat, online co-op, and ergonomic touch controls.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "theme_color": "#0b1018",
+  "background_color": "#06090f",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

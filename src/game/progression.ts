@@ -59,8 +59,22 @@ export const BUFF_META: Record<BuffKind, { durationSec: number; color: string }>
   ward: { durationSec: 45, color: '#79c2f0' },
 };
 
-// ==================== 12 DISTINCT CHARACTER SKINS ====================
+// ==================== 17 DISTINCT CHARACTER SKINS ====================
 export const CHARACTER_SKINS: CharacterSkinDef[] = [
+  {
+    id: 'eclipse_knight',
+    helmStyle: 'eclipse_ridged',
+    cloakStyle: 'tattered',
+    armorColor: '#525c6b',
+    trimColor: '#9fb4ce',
+    cloakColor: '#162742',
+    cloakAccent: '#0c1629',
+    eyeColor: '#7dd3fc',
+    trailColor: '#38bdf8',
+    particleColor: '#67e8f9',
+    unlockKind: 'default',
+    evolvableStarter: true,
+  },
   {
     id: 'ash_knight',
     helmStyle: 'hood_visor',
@@ -308,8 +322,18 @@ export const CHARACTER_SKINS: CharacterSkinDef[] = [
   },
 ];
 
-// ==================== 10 DISTINCT SWORD / BLADE SKINS ====================
+// ==================== 12 DISTINCT SWORD / BLADE SKINS ====================
 export const SWORD_SKINS: SwordSkinDef[] = [
+  {
+    id: 'eclipse_greatsword',
+    bladeStyle: 'cracked_greatsword',
+    bladeColor: '#7b8798',
+    hiltColor: '#1f2937',
+    arcColor: '#38bdf8',
+    coreColor: '#e0f2fe',
+    sparkColor: '#67e8f9',
+    minLevel: 1,
+  },
   {
     id: 'pilgrim_nail',
     bladeStyle: 'nail',

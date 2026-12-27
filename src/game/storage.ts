@@ -28,10 +28,16 @@ import {
 } from './types';
 import { ASH_SPELLS, CHARMS, MAX_CHARM_NOTCHES, MAX_NAIL_LEVEL, SKILL_NODES } from './expansions';
 import { CHARACTER_SKINS, MAX_LEVEL, SWORD_QUESTS, SWORD_SKINS } from './progression';
+import { normalizeStarterStage } from './skinTraits';
+import { normalizeStarterSwordStage } from './swordTraits';
+import { DEFAULT_UI_THEME_ID } from './themes';
 
 const STORAGE_KEY = 'shehab_souls_save_v1';
+const BACKUP_STORAGE_KEY = 'shehab_souls_save_backup_v1';
 const LEGACY_STORAGE_KEY = 'cinderfall_save_v1';
 const TOUCH_HUD_PREF_KEY = 'shehab_souls_touch_hud_v1';
+
+export type TouchHudPresetId = 'default' | 'compact' | 'pro_claw';
 
 export const TOUCH_CONTROL_IDS: TouchControlId[] = [
   'joystick',
@@ -49,14 +55,54 @@ export const TOUCH_CONTROL_IDS: TouchControlId[] = [
 export const DEFAULT_TOUCH_HUD: TouchHudConfig = {
   joystick: { xPct: 12, yPct: 76, scale: 1, visible: true },
   sprint: { xPct: 26, yPct: 80, scale: 0.94, visible: true },
-  slide: { xPct: 58, yPct: 85, scale: 0.94, visible: true },
-  roll: { xPct: 68, yPct: 84, scale: 0.98, visible: true },
+  slide: { xPct: 56, yPct: 85, scale: 0.92, visible: true },
+  roll: { xPct: 67, yPct: 85, scale: 0.98, visible: true },
   jump: { xPct: 79, yPct: 85, scale: 1, visible: true },
   attack: { xPct: 91, yPct: 82, scale: 1.04, visible: true },
-  heavy: { xPct: 91, yPct: 60, scale: 0.96, visible: true },
-  parry: { xPct: 80, yPct: 61, scale: 0.96, visible: true },
-  heal: { xPct: 69, yPct: 61, scale: 0.92, visible: true },
-  spells: { xPct: 82, yPct: 41, scale: 0.94, visible: true },
+  heavy: { xPct: 91, yPct: 59, scale: 0.96, visible: true },
+  parry: { xPct: 80, yPct: 60, scale: 0.96, visible: true },
+  heal: { xPct: 68, yPct: 60, scale: 0.92, visible: true },
+  spells: { xPct: 81, yPct: 39, scale: 0.94, visible: true },
+};
+
+export const TOUCH_HUD_PRESETS: Record<TouchHudPresetId, { hud: TouchHudConfig; opacity: number; compact: boolean }> = {
+  default: {
+    hud: DEFAULT_TOUCH_HUD,
+    opacity: 0.92,
+    compact: false,
+  },
+  compact: {
+    hud: {
+      joystick: { xPct: 11, yPct: 78, scale: 0.92, visible: true },
+      sprint: { xPct: 24, yPct: 82, scale: 0.88, visible: true },
+      slide: { xPct: 60, yPct: 87, scale: 0.86, visible: true },
+      roll: { xPct: 70, yPct: 87, scale: 0.92, visible: true },
+      jump: { xPct: 81, yPct: 87, scale: 0.94, visible: true },
+      attack: { xPct: 92, yPct: 82, scale: 0.98, visible: true },
+      heavy: { xPct: 92, yPct: 61, scale: 0.9, visible: true },
+      parry: { xPct: 82, yPct: 63, scale: 0.9, visible: true },
+      heal: { xPct: 72, yPct: 63, scale: 0.86, visible: true },
+      spells: { xPct: 84, yPct: 43, scale: 0.86, visible: true },
+    },
+    opacity: 0.84,
+    compact: true,
+  },
+  pro_claw: {
+    hud: {
+      joystick: { xPct: 13, yPct: 76, scale: 1.04, visible: true },
+      sprint: { xPct: 12, yPct: 51, scale: 0.92, visible: true },
+      slide: { xPct: 58, yPct: 84, scale: 0.94, visible: true },
+      roll: { xPct: 69, yPct: 84, scale: 1.02, visible: true },
+      jump: { xPct: 81, yPct: 84, scale: 1.06, visible: true },
+      attack: { xPct: 91, yPct: 74, scale: 1.08, visible: true },
+      heavy: { xPct: 80, yPct: 52, scale: 0.98, visible: true },
+      parry: { xPct: 91, yPct: 46, scale: 1.0, visible: true },
+      heal: { xPct: 68, yPct: 60, scale: 0.94, visible: true },
+      spells: { xPct: 74, yPct: 33, scale: 0.92, visible: true },
+    },
+    opacity: 0.9,
+    compact: false,
+  },
 };
 
 export function cloneDefaultTouchHud(): TouchHudConfig {
@@ -65,6 +111,15 @@ export function cloneDefaultTouchHud(): TouchHudConfig {
     out[id] = { ...DEFAULT_TOUCH_HUD[id] };
   }
   return out;
+}
+
+export function getTouchHudPreset(id: TouchHudPresetId): { hud: TouchHudConfig; opacity: number; compact: boolean } {
+  const preset = TOUCH_HUD_PRESETS[id] ?? TOUCH_HUD_PRESETS.default;
+  const hud = {} as TouchHudConfig;
+  for (const ctrlId of TOUCH_CONTROL_IDS) {
+    hud[ctrlId] = { ...preset.hud[ctrlId] };
+  }
+  return { hud: sanitizeTouchHud(hud), opacity: preset.opacity, compact: preset.compact };
 }
 
 export function sanitizeTouchHud(raw: unknown): TouchHudConfig {
@@ -220,11 +275,13 @@ export const DEFAULT_SAVE: SaveData = {
   level: 1,
   xp: 0,
   skinTokens: 0,
-  unlockedSkins: ['ash_knight'],
+  unlockedSkins: ['eclipse_knight', 'ash_knight'],
   purchasedPaidSkins: [],
-  equippedSkin: 'ash_knight',
-  unlockedSwordSkins: ['pilgrim_nail'],
-  equippedSwordSkin: 'pilgrim_nail',
+  equippedSkin: 'eclipse_knight',
+  starterStage: 1,
+  starterSwordStage: 1,
+  unlockedSwordSkins: ['eclipse_greatsword', 'pilgrim_nail'],
+  equippedSwordSkin: 'eclipse_greatsword',
   openedChests: [],
   questProgress: { ...DEFAULT_QUEST_PROGRESS },
   claimedQuests: [],
@@ -249,7 +306,7 @@ export const DEFAULT_SAVE: SaveData = {
   hudOpacity: 0.92,
   hudCompact: false,
   storyTrackerEnabled: true,
-  uiTheme: 'obsidian_gold',
+  uiTheme: DEFAULT_UI_THEME_ID,
 };
 
 export function createFreshSave(
@@ -259,7 +316,7 @@ export function createFreshSave(
   _orientationMode: OrientationMode = 'landscape',
   graphicsQuality: GraphicsQualityId = 'medium',
   touchHud?: TouchHudConfig,
-  uiTheme = 'obsidian_gold',
+  uiTheme = DEFAULT_UI_THEME_ID,
   storyTrackerEnabled = true
 ): SaveData {
   return {
@@ -289,11 +346,13 @@ export function createFreshSave(
     level: 1,
     xp: 0,
     skinTokens: 0,
-    unlockedSkins: ['ash_knight'],
+    unlockedSkins: ['eclipse_knight', 'ash_knight'],
     purchasedPaidSkins: [],
-    equippedSkin: 'ash_knight',
-    unlockedSwordSkins: ['pilgrim_nail'],
-    equippedSwordSkin: 'pilgrim_nail',
+    equippedSkin: 'eclipse_knight',
+    starterStage: 1,
+    starterSwordStage: 1,
+    unlockedSwordSkins: ['eclipse_greatsword', 'pilgrim_nail'],
+    equippedSwordSkin: 'eclipse_greatsword',
     openedChests: [],
     questProgress: { ...DEFAULT_QUEST_PROGRESS },
     claimedQuests: [],
@@ -326,68 +385,72 @@ export function createFreshSave(
   };
 }
 
-export function loadSaveData(): SaveData {
+function tryParseSave(raw: string | null): SaveData | null {
+  if (!raw) return null;
   try {
-    let raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      raw = window.localStorage.getItem(LEGACY_STORAGE_KEY);
-    }
-    if (!raw) {
-      return {
-        ...DEFAULT_SAVE,
-        stats: { ...DEFAULT_SAVE.stats },
-        defeatedBosses: [],
-        bestTimes: {},
-        discoveredRooms: ['courtyard_shrine'],
-        discoveredShrines: ['shrine_courtyard'],
-        collectedNodes: [],
-        brokenWalls: [],
-        openedShortcuts: [],
-        openedDoors: [],
-        unlockedKeys: [],
-        readLore: [],
-        unlockedPerks: [],
-        activePerks: [],
-        resources: { ...DEFAULT_RESOURCES },
-        unlockedSkins: ['ash_knight'],
-        purchasedPaidSkins: [],
-        unlockedSwordSkins: ['pilgrim_nail'],
-        openedChests: [],
-        questProgress: { ...DEFAULT_QUEST_PROGRESS },
-        claimedQuests: [],
-        unlockedRelics: [],
-        npcProgress: { ...DEFAULT_NPC_PROGRESS },
-      };
-    }
-    const parsed = JSON.parse(raw) as Partial<SaveData>;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return null;
     return sanitizeSaveData(parsed);
   } catch {
-    return {
-      ...DEFAULT_SAVE,
-      stats: { ...DEFAULT_SAVE.stats },
-      defeatedBosses: [],
-      bestTimes: {},
-      discoveredRooms: ['courtyard_shrine'],
-      discoveredShrines: ['shrine_courtyard'],
-      collectedNodes: [],
-      brokenWalls: [],
-      openedShortcuts: [],
-      openedDoors: [],
-      unlockedKeys: [],
-      readLore: [],
-      unlockedPerks: [],
-      activePerks: [],
-      resources: { ...DEFAULT_RESOURCES },
-      unlockedSkins: ['ash_knight'],
-      purchasedPaidSkins: [],
-      unlockedSwordSkins: ['pilgrim_nail'],
-      openedChests: [],
-      questProgress: { ...DEFAULT_QUEST_PROGRESS },
-      claimedQuests: [],
-      unlockedRelics: [],
-      npcProgress: { ...DEFAULT_NPC_PROGRESS },
-    };
+    return null;
   }
+}
+
+export function exportSaveJson(data: SaveData): string {
+  return JSON.stringify(sanitizeSaveData(data), null, 2);
+}
+
+export function importSaveJson(raw: string): SaveData | null {
+  return tryParseSave(raw);
+}
+
+export function loadSaveData(): SaveData {
+  try {
+    const primary = tryParseSave(window.localStorage.getItem(STORAGE_KEY));
+    if (primary) return primary;
+
+    const backup = tryParseSave(window.localStorage.getItem(BACKUP_STORAGE_KEY));
+    if (backup) {
+      // Auto-heal corrupted primary slot from verified backup
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(backup));
+      } catch {
+        // ignore quota errors
+      }
+      return backup;
+    }
+
+    const legacy = tryParseSave(window.localStorage.getItem(LEGACY_STORAGE_KEY));
+    if (legacy) return legacy;
+  } catch {
+    // Fall through to clean default save
+  }
+
+  return {
+    ...DEFAULT_SAVE,
+    stats: { ...DEFAULT_SAVE.stats },
+    defeatedBosses: [],
+    bestTimes: {},
+    discoveredRooms: ['courtyard_shrine'],
+    discoveredShrines: ['shrine_courtyard'],
+    collectedNodes: [],
+    brokenWalls: [],
+    openedShortcuts: [],
+    openedDoors: [],
+    unlockedKeys: [],
+    readLore: [],
+    unlockedPerks: [],
+    activePerks: [],
+    resources: { ...DEFAULT_RESOURCES },
+    unlockedSkins: ['eclipse_knight', 'ash_knight'],
+    purchasedPaidSkins: [],
+    unlockedSwordSkins: ['eclipse_greatsword', 'pilgrim_nail'],
+    openedChests: [],
+    questProgress: { ...DEFAULT_QUEST_PROGRESS },
+    claimedQuests: [],
+    unlockedRelics: [],
+    npcProgress: { ...DEFAULT_NPC_PROGRESS },
+  };
 }
 
 export function sanitizeSaveData(parsedRaw: unknown): SaveData {
@@ -620,6 +683,7 @@ export function sanitizeSaveData(parsedRaw: unknown): SaveData {
         const unlockedSkins = Array.isArray(parsed.unlockedSkins)
           ? Array.from(
               new Set<CharacterSkinId>([
+                'eclipse_knight',
                 'ash_knight',
                 ...parsed.unlockedSkins.filter((s): s is CharacterSkinId => {
                   const id = s as CharacterSkinId;
@@ -629,16 +693,26 @@ export function sanitizeSaveData(parsedRaw: unknown): SaveData {
                 }),
               ])
             )
-          : (['ash_knight'] as CharacterSkinId[]);
+          : (['eclipse_knight', 'ash_knight'] as CharacterSkinId[]);
         const unlockedSet = new Set<CharacterSkinId>(unlockedSkins);
         const equippedSkin: CharacterSkinId =
           parsed.equippedSkin &&
           VALID_CHAR_SKINS.has(parsed.equippedSkin) &&
           unlockedSet.has(parsed.equippedSkin)
             ? parsed.equippedSkin
-            : 'ash_knight';
+            : 'eclipse_knight';
         return { purchasedPaidSkins, unlockedSkins, equippedSkin };
       })(),
+      starterStage: normalizeStarterStage(parsed.starterStage),
+      starterSwordStage: normalizeStarterSwordStage(parsed.starterSwordStage),
+      checkpointRoomId:
+        typeof parsed.checkpointRoomId === 'string' && parsed.checkpointRoomId.length > 0
+          ? parsed.checkpointRoomId
+          : undefined,
+      checkpointX:
+        typeof parsed.checkpointX === 'number' && Number.isFinite(parsed.checkpointX)
+          ? parsed.checkpointX
+          : undefined,
       unlockedTitles: Array.isArray(parsed.unlockedTitles)
         ? Array.from(
             new Set<string>([
@@ -662,17 +736,18 @@ export function sanitizeSaveData(parsedRaw: unknown): SaveData {
       unlockedSwordSkins: Array.isArray(parsed.unlockedSwordSkins)
         ? Array.from(
             new Set<SwordSkinId>([
+              'eclipse_greatsword',
               'pilgrim_nail',
               ...parsed.unlockedSwordSkins.filter((s): s is SwordSkinId =>
                 VALID_SWORD_SKINS.has(s as SwordSkinId)
               ),
             ])
           )
-        : ['pilgrim_nail'],
+        : ['eclipse_greatsword', 'pilgrim_nail'],
       equippedSwordSkin:
         parsed.equippedSwordSkin && VALID_SWORD_SKINS.has(parsed.equippedSwordSkin)
           ? parsed.equippedSwordSkin
-          : 'pilgrim_nail',
+          : 'eclipse_greatsword',
       openedChests: Array.isArray(parsed.openedChests)
         ? Array.from(new Set(parsed.openedChests.filter((c): c is string => typeof c === 'string')))
         : [],
@@ -765,7 +840,7 @@ export function sanitizeSaveData(parsedRaw: unknown): SaveData {
           : 0.92,
       hudCompact: Boolean(parsed.hudCompact),
       storyTrackerEnabled: parsed.storyTrackerEnabled !== false,
-      uiTheme: typeof parsed.uiTheme === 'string' && parsed.uiTheme.length > 0 ? parsed.uiTheme : 'obsidian_gold',
+      uiTheme: typeof parsed.uiTheme === 'string' && parsed.uiTheme.length > 0 ? parsed.uiTheme : DEFAULT_UI_THEME_ID,
     };
 }
 
@@ -806,6 +881,10 @@ export function flushPendingSaveData(): void {
   if (!toWrite) return;
   pendingSaveData = null;
   try {
+    const prevRaw = window.localStorage.getItem(STORAGE_KEY);
+    if (prevRaw && prevRaw.startsWith('{') && tryParseSave(prevRaw)) {
+      window.localStorage.setItem(BACKUP_STORAGE_KEY, prevRaw);
+    }
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(toWrite));
     const prefs = (window as CapPrefsWindow).Capacitor?.Plugins?.Preferences;
     if (prefs && typeof prefs.set === 'function' && toWrite.touchHud) {

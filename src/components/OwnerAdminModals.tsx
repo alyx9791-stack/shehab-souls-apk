@@ -1,10 +1,14 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
   Compass,
   Crown,
+  Eye,
+  EyeOff,
   Flame,
   HeartPulse,
+  Keyboard,
   KeyRound,
   Lock,
   MapPin,
@@ -20,8 +24,10 @@ import {
 import {
   getOwnerAdminStrings,
   OWNER_PASSCODE,
+  OWNER_WATERMARK,
   OwnerAdminState,
 } from '../game/ownerAdmin';
+import { InGameKeyboard } from './InGameKeyboard';
 import {
   CHARACTER_SKINS,
   MAX_LEVEL,
@@ -48,100 +54,158 @@ export function OwnerPasscodeModal({
   const s = getOwnerAdminStrings(lang);
   const [value, setValue] = useState('');
   const [error, setError] = useState(false);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [showPass, setShowPass] = useState(false);
+  const openedAtRef = useRef<number>(0);
 
-  useEffect(() => {
-    if (!open) {
+  const attemptSubmit = (current: string) => {
+    if (current.trim().toLowerCase() === OWNER_PASSCODE.toLowerCase()) {
       setValue('');
       setError(false);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      inputRef.current?.focus();
-    }, 40);
-    return () => window.clearTimeout(timer);
-  }, [open]);
-
-  if (!open) return null;
-
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    if (value.trim() === OWNER_PASSCODE) {
-      setValue('');
-      setError(false);
+      setShowPass(false);
       onSuccess();
     } else {
       setError(true);
     }
   };
 
-  return (
+  useEffect(() => {
+    if (!open) {
+      setValue('');
+      setError(false);
+      setShowPass(false);
+      return;
+    }
+    openedAtRef.current = Date.now();
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        onClose();
+      } else if (ev.key === 'Enter') {
+        ev.preventDefault();
+        attemptSubmit(value);
+      } else if (ev.key === 'Backspace') {
+        ev.preventDefault();
+        setValue((prev) => prev.slice(0, -1));
+        setError(false);
+      } else if (/^[a-zA-Z0-9]$/.test(ev.key)) {
+        ev.preventDefault();
+        setValue((prev) => (prev.length < 18 ? prev + ev.key : prev));
+        setError(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  if (!open || typeof document === 'undefined') return null;
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    attemptSubmit(value);
+  };
+
+  const handleBackdropClick = () => {
+    if (Date.now() - openedAtRef.current < 350) return;
+    onClose();
+  };
+
+  const maskedText = showPass ? value : '•'.repeat(value.length);
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 backdrop-blur-sm p-4"
-      onClick={onClose}
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/82 backdrop-blur-md p-2 sm:p-3 overflow-hidden"
+      onClick={handleBackdropClick}
     >
       <div
-        className="w-full max-w-xs max-h-[92dvh] overflow-y-auto touch-auto obsidian-panel animate-panel-enter p-5 flex flex-col gap-3.5"
+        className="w-full max-w-[560px] max-h-[96dvh] overflow-hidden obsidian-panel animate-panel-enter p-2.5 sm:p-3.5 flex flex-col gap-2"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <KeyRound className="h-4 w-4 text-[#d99b4c] shrink-0" />
-            <h2 className="font-display text-base font-semibold tracking-wider text-[#f3ece0] truncate">
+            <KeyRound className="h-4 w-4 shrink-0" style={{ color: 'var(--theme-accent-bright)' }} />
+            <h2 className="font-display text-sm sm:text-base font-semibold tracking-wider text-[#f3ece0] truncate">
               {s.passcodeTitle}
             </h2>
+            <span className="hidden sm:inline text-[10px] text-[#94a3b8] truncate">
+              · {s.passcodeSubtitle}
+            </span>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label={s.cancel}
-            className="flex h-9 w-9 items-center justify-center obsidian-btn-ghost shrink-0"
+            className="flex h-8 w-8 items-center justify-center obsidian-btn-ghost shrink-0 rounded-md"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <p className="text-xs text-[#a89f91] leading-snug">{s.passcodeSubtitle}</p>
-
-        <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-          <input
-            ref={inputRef}
-            type="password"
-            value={value}
-            autoComplete="off"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            onChange={(e) => {
-              setValue(e.target.value);
-              if (error) setError(false);
-            }}
-            placeholder={s.passcodePlaceholder}
-            className="select-text w-full min-h-[44px] px-3 bg-[#090807] border border-[#6e5633]/75 focus:border-[#d99b4c] focus:outline-none text-sm text-[#f5efe4] placeholder:text-[#6b6257]"
-          />
-
-          {error && (
-            <p className="text-xs text-[#e05b4f] font-medium leading-tight">{s.passcodeInvalid}</p>
-          )}
-
-          <div className="grid grid-cols-2 gap-2">
+        <form onSubmit={handleSubmit} className="flex flex-col gap-2 min-h-0">
+          <div className="relative flex items-center shrink-0">
+            <input
+              type="text"
+              readOnly
+              inputMode="none"
+              tabIndex={-1}
+              value={maskedText}
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              onFocus={(e) => e.currentTarget.blur()}
+              placeholder={s.passcodePlaceholder}
+              dir="ltr"
+              style={{
+                borderColor: error ? '#e05b4f' : 'var(--theme-border-strong)',
+                color: 'var(--theme-accent-bright)',
+                background: 'linear-gradient(180deg, rgba(6,10,18,0.88), rgba(10,16,28,0.92))',
+              }}
+              className="pointer-events-none select-none w-full h-[36px] sm:h-[40px] px-3 pe-10 rounded-lg border text-center font-mono-num text-sm sm:text-base tracking-[0.26em] placeholder:tracking-normal placeholder:text-xs placeholder:text-[#64748b] focus:outline-none shadow-[inset_0_1px_4px_rgba(0,0,0,0.5)]"
+            />
             <button
               type="button"
-              onClick={onClose}
-              className="min-h-[44px] px-3 text-xs font-medium obsidian-btn-ghost whitespace-nowrap"
+              tabIndex={-1}
+              aria-label={showPass ? 'Hide passcode' : 'Show passcode'}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setShowPass((v) => !v);
+              }}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              className="absolute end-1 h-8 w-8 flex items-center justify-center rounded-md text-[#94a3b8] hover:text-[#f8fafc] transition-colors"
             >
-              {s.cancel}
-            </button>
-            <button
-              type="submit"
-              className="min-h-[44px] px-3 text-xs font-semibold obsidian-btn-primary whitespace-nowrap"
-            >
-              {s.unlockSubmit}
+              {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
+
+          {error && (
+            <p className="text-[11px] text-[#f87171] font-medium leading-none text-center shrink-0">
+              {s.passcodeInvalid}
+            </p>
+          )}
+
+          <InGameKeyboard
+            lang={lang}
+            value={value}
+            maxLength={18}
+            allowCaseToggle
+            defaultUppercase={false}
+            compact
+            onChange={(next) => {
+              setValue(next);
+              if (error) setError(false);
+            }}
+            onSubmit={() => attemptSubmit(value)}
+            submitLabel={s.unlockSubmit}
+          />
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -195,18 +259,31 @@ export function OwnerAdminModal({
   const s = getOwnerAdminStrings(lang);
   const [notice, setNotice] = useState<string | null>(null);
   const [zoneSearch, setZoneSearch] = useState('');
+  const [searchPadOpen, setSearchPadOpen] = useState(false);
   const [tierFilter, setTierFilter] = useState<BossTierId | 'all'>('all');
   const timerRef = useRef<number | null>(null);
+  const openedAtRef = useRef<number>(0);
 
   useEffect(() => {
     if (!open) {
       setNotice(null);
       setZoneSearch('');
+      setSearchPadOpen(false);
+      return;
     }
+    openedAtRef.current = Date.now();
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
     return () => {
+      window.removeEventListener('keydown', onKeyDown);
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     };
-  }, [open]);
+  }, [open, onClose]);
 
   const filteredRooms = useMemo(() => {
     const q = zoneSearch.trim().toLowerCase();
@@ -230,12 +307,17 @@ export function OwnerAdminModal({
     });
   }, [zoneSearch, tierFilter, lang]);
 
-  if (!open) return null;
+  if (!open || typeof document === 'undefined') return null;
 
   const flashNotice = (label: string) => {
     setNotice(`${label} · ${s.feedbackApplied}`);
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => setNotice(null), 1800);
+  };
+
+  const handleBackdropClick = () => {
+    if (Date.now() - openedAtRef.current < 420) return;
+    onClose();
   };
 
   const skinsCount = `${save.unlockedSkins.length}/${CHARACTER_SKINS.length}`;
@@ -247,23 +329,34 @@ export function OwnerAdminModal({
   ).length;
   const totalRelics = RELICS.filter((r) => r.id !== 'none').length;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 backdrop-blur-sm p-3 sm:p-5"
-      onClick={onClose}
+      className="fixed inset-0 z-[125] flex items-center justify-center bg-black/84 backdrop-blur-md p-2 sm:p-4"
+      onClick={handleBackdropClick}
     >
       <div
-        className="w-full max-w-lg max-h-[90dvh] obsidian-panel animate-panel-enter flex flex-col overflow-hidden"
+        className="w-full max-w-xl max-h-[94dvh] obsidian-panel animate-panel-enter flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-4 sm:px-5 py-3.5 border-b border-[#c69a52]/20 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 border-b border-[#c69a52]/20 flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <Crown className="h-4 w-4 text-[#f0b45a] shrink-0" />
-              <h2 className="font-display text-base sm:text-lg font-semibold tracking-wider text-[#f5efe4] truncate">
+              <h2 className="font-display text-sm sm:text-lg font-semibold tracking-wider text-[#f5efe4] truncate">
                 {s.adminTitle}
               </h2>
+              <span
+                dir="ltr"
+                style={{
+                  borderColor: 'var(--theme-border-strong)',
+                  color: 'var(--theme-accent-bright)',
+                  background: 'rgba(15, 23, 42, 0.72)',
+                }}
+                className="px-1.5 py-0.5 rounded border text-[10px] font-mono-num tracking-wider shrink-0"
+              >
+                {OWNER_WATERMARK}
+              </span>
             </div>
             <p className="text-[11px] text-[#a89f91] mt-0.5 truncate">{s.adminSubtitle}</p>
           </div>
@@ -271,7 +364,7 @@ export function OwnerAdminModal({
             type="button"
             onClick={onClose}
             aria-label={s.close}
-            className="flex h-10 w-10 items-center justify-center obsidian-btn-ghost shrink-0"
+            className="flex h-9 w-9 items-center justify-center obsidian-btn-ghost shrink-0 rounded-md"
           >
             <X className="h-4 w-4" />
           </button>
@@ -317,27 +410,71 @@ export function OwnerAdminModal({
               <span>{s.sectionTeleport}</span>
             </h3>
 
-            {/* Search */}
-            <div className="relative">
-              <Search className="h-3.5 w-3.5 text-[#8e8373] pointer-events-none absolute start-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={zoneSearch}
-                onChange={(e) => setZoneSearch(e.target.value)}
-                placeholder={s.teleportSearchPlaceholder}
-                autoComplete="off"
-                spellCheck={false}
-                className="select-text w-full min-h-[40px] ps-9 pe-8 bg-[#090807] border border-[#5a4a37]/75 focus:border-[#d99b4c] focus:outline-none text-xs text-[#f5efe4] placeholder:text-[#6f6559]"
-              />
-              {zoneSearch && (
+            {/* Search (uses custom in-game keyboard so native Android IME never opens) */}
+            <div className="flex flex-col gap-1.5">
+              <div className="relative flex items-center gap-1.5">
+                <div className="relative flex-1">
+                  <Search className="h-3.5 w-3.5 text-[#8e8373] pointer-events-none absolute start-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    readOnly
+                    inputMode="none"
+                    tabIndex={-1}
+                    value={zoneSearch}
+                    onFocus={(e) => e.currentTarget.blur()}
+                    onClick={() => setSearchPadOpen((v) => !v)}
+                    placeholder={s.teleportSearchPlaceholder}
+                    autoComplete="off"
+                    spellCheck={false}
+                    style={{
+                      borderColor: searchPadOpen ? 'var(--theme-border-strong)' : undefined,
+                    }}
+                    className="select-none cursor-pointer w-full min-h-[40px] ps-9 pe-8 bg-[#090807] border border-[#5a4a37]/75 focus:outline-none text-xs text-[#f5efe4] placeholder:text-[#6f6559]"
+                  />
+                  {zoneSearch && (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setZoneSearch('');
+                      }}
+                      aria-label={s.close}
+                      className="absolute end-1.5 top-1/2 -translate-y-1/2 h-7 w-7 flex items-center justify-center text-[#9c9284] hover:text-[#f5efe4]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
-                  onClick={() => setZoneSearch('')}
-                  aria-label={s.close}
-                  className="absolute end-1.5 top-1/2 -translate-y-1/2 h-7 w-7 flex items-center justify-center text-[#9c9284] hover:text-[#f5efe4]"
+                  tabIndex={-1}
+                  aria-label="Toggle keyboard"
+                  onClick={() => setSearchPadOpen((v) => !v)}
+                  style={
+                    searchPadOpen
+                      ? {
+                          background: 'linear-gradient(180deg, var(--theme-btn-pri-top), var(--theme-btn-pri-bot))',
+                          borderColor: 'var(--theme-btn-pri-border)',
+                          color: '#f8fafc',
+                        }
+                      : undefined
+                  }
+                  className="h-[40px] w-[40px] shrink-0 border border-[#5a4a37]/75 bg-[#090807] text-[#cbb68e] flex items-center justify-center"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <Keyboard className="h-4 w-4" />
                 </button>
+              </div>
+              {searchPadOpen && (
+                <InGameKeyboard
+                  lang={lang}
+                  value={zoneSearch}
+                  onChange={setZoneSearch}
+                  showSpace
+                  compact
+                  onSubmit={() => setSearchPadOpen(false)}
+                  submitLabel={lang === 'ar' ? 'تم' : 'DONE'}
+                />
               )}
             </div>
 
@@ -687,6 +824,7 @@ export function OwnerAdminModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

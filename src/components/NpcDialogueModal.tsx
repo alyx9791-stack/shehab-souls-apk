@@ -90,7 +90,7 @@ export function NpcDialogueModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/84 backdrop-blur-sm p-3 sm:p-5"
+      className="fixed inset-0 z-[88] flex items-center justify-center bg-black/84 backdrop-blur-sm p-3 sm:p-5"
       onClick={onClose}
     >
       <div

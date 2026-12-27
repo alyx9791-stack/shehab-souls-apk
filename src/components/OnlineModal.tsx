@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   Copy,
@@ -15,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { LanguageCode } from '../game/types';
+import { InGameKeyboard } from './InGameKeyboard';
 import {
   normalizeRoomCode,
   ROOM_CODE_LENGTH,
@@ -257,7 +259,28 @@ export function OnlineModal({
     }
   }, [open, snap.connection, snap.room, c]);
 
-  if (!open) return null;
+  useEffect(() => {
+    if (!open || snap.room) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      if (ev.key === 'Backspace') {
+        ev.preventDefault();
+        setJoinCode((prev) => prev.slice(0, -1));
+        if (notice) setNotice(null);
+      } else if (ev.key === 'Enter' && joinCode.length === ROOM_CODE_LENGTH && busyAction === null) {
+        ev.preventDefault();
+        void handleJoinRoom();
+      } else if (/^[a-zA-Z0-9]$/.test(ev.key)) {
+        ev.preventDefault();
+        setJoinCode((prev) => normalizeRoomCode(prev + ev.key));
+        if (notice) setNotice(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  if (!open || typeof document === 'undefined') return null;
 
   const activeRoom = snap.room;
   const connText =
@@ -342,23 +365,23 @@ export function OnlineModal({
             ? 'bg-amber-400 animate-pulse'
             : 'bg-[#d99b4c]';
 
-  return (
+  return createPortal(
     <div
       dir={isRtl ? 'rtl' : 'ltr'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/84 backdrop-blur-sm p-2 sm:p-4"
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/80 backdrop-blur-md p-1.5 sm:p-3 overflow-hidden"
     >
-      <div className="relative w-full max-w-3xl max-h-[92dvh] obsidian-panel animate-panel-enter flex flex-col overflow-hidden">
-        {/* Pinned Header */}
-        <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-2.5 sm:px-5 sm:py-3 bg-[#120f0c]/95 border-b border-[#c69a52]/25">
-          <div className="flex items-center gap-2.5 min-w-0">
+      <div className="relative w-full max-w-3xl max-h-[97dvh] obsidian-panel animate-panel-enter flex flex-col overflow-hidden">
+        {/* Compact Pinned Header */}
+        <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-1.5 sm:px-4 sm:py-2 bg-[#0c1018]/92 border-b border-white/10">
+          <div className="flex items-center gap-2 min-w-0">
             {snap.connection === 'online' ? (
-              <Wifi className="h-4 w-4 text-emerald-400 shrink-0" />
+              <Wifi className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-400 shrink-0" />
             ) : snap.connection === 'reconnecting' || snap.connection === 'connecting' ? (
-              <Loader2 className="h-4 w-4 text-amber-400 animate-spin shrink-0" />
+              <Loader2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-400 animate-spin shrink-0" />
             ) : (
-              <WifiOff className="h-4 w-4 text-[#d99b4c] shrink-0" />
+              <WifiOff className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" style={{ color: 'var(--theme-accent)' }} />
             )}
-            <h2 className="font-display text-base sm:text-lg font-semibold tracking-[0.08em] text-[#f3ece0] truncate">
+            <h2 className="font-display text-sm sm:text-base font-semibold tracking-[0.07em] text-[#f3ece0] truncate">
               {c.title}
             </h2>
             {activeRoom && (
@@ -372,14 +395,18 @@ export function OnlineModal({
             type="button"
             onClick={onClose}
             aria-label={c.close}
-            className="flex h-8 w-8 items-center justify-center obsidian-btn-ghost shrink-0"
+            className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center obsidian-btn-ghost shrink-0 rounded-md"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Scrollable 2-Column Landscape Body */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-4 touch-auto">
+        {/* Body: zero-scroll compact layout for lobby+keyboard; scrollable only inside active room */}
+        <div
+          className={`flex-1 min-h-0 ${
+            activeRoom ? 'overflow-y-auto touch-auto p-3 sm:p-4' : 'overflow-hidden p-1.5 sm:p-2.5 flex flex-col justify-between gap-1.5 sm:gap-2'
+          }`}
+        >
           {activeRoom ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 items-stretch">
               {/* LEFT COLUMN: Room Code, Copy, Live Status, Roster */}
@@ -559,62 +586,77 @@ export function OnlineModal({
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 items-stretch">
-              {/* LEFT: Create Room */}
-              <div className="border border-[#c69a52]/30 bg-[#120e0a]/90 p-4 flex flex-col justify-between gap-3">
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center gap-2 text-[#f5d29c] font-display text-sm font-semibold">
-                    <ShieldCheck className="h-4 w-4 text-[#d99b4c] shrink-0" />
+            <div className="flex flex-col gap-1.5 sm:gap-2 min-h-0 flex-1 justify-between">
+              {/* Compact Landscape Top Split: Create Room + 6-Slot Room Code & Join */}
+              <div className="grid grid-cols-1 sm:grid-cols-[0.82fr_1.18fr] gap-1.5 sm:gap-2 items-stretch shrink-0">
+                {/* LEFT: Create Room */}
+                <div className="rounded-lg border border-white/12 bg-[#0a0f18]/75 backdrop-blur-md px-2.5 py-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex flex-col gap-0.5">
+                    <div className="flex items-center gap-1.5 text-[#f5efe4] font-display text-xs sm:text-sm font-semibold truncate">
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--theme-accent)' }} />
+                      <span className="truncate">{c.createRoom}</span>
+                    </div>
+                    <p className="text-[10px] text-[#94a3b8] leading-tight line-clamp-2 hidden sm:block">
+                      {c.createHint}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateRoom()}
+                    disabled={busyAction !== null}
+                    className="shrink-0 h-9 px-3 rounded-md obsidian-btn-primary font-display text-xs font-semibold tracking-[0.04em] inline-flex items-center justify-center gap-1.5 disabled:opacity-55 whitespace-nowrap"
+                  >
+                    {busyAction === 'create' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="h-3.5 w-3.5" />
+                    )}
                     <span>{c.createRoom}</span>
-                  </div>
-                  <p className="text-xs text-[#bfb3a0] leading-relaxed">{c.createHint}</p>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleCreateRoom()}
-                  disabled={busyAction !== null}
-                  className="w-full min-h-[46px] px-5 obsidian-btn-primary font-display text-sm sm:text-base font-semibold tracking-[0.06em] flex items-center justify-center gap-2 disabled:opacity-55"
-                >
-                  {busyAction === 'create' ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Plus className="h-5 w-5" />
-                  )}
-                  <span>{c.createRoom}</span>
-                </button>
-              </div>
 
-              {/* RIGHT: Join Room */}
-              <div className="border border-[#c69a52]/25 bg-[#120e0a]/80 p-4 flex flex-col justify-between gap-3">
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center gap-2 text-[#f3ece0] font-display text-sm font-semibold">
-                    <DoorOpen className="h-4 w-4 text-[#d99b4c] shrink-0" />
-                    <span>{c.joinTitle}</span>
+                {/* RIGHT: 6-Slot Room Code Display + Join Status */}
+                <div className="rounded-lg border border-white/12 bg-[#0a0f18]/75 backdrop-blur-md px-2.5 py-1.5 flex flex-col justify-center gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[#f3ece0] font-display text-[11px] sm:text-xs font-semibold min-w-0">
+                      <DoorOpen className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--theme-accent)' }} />
+                      <span className="truncate">{c.joinTitle}</span>
+                    </div>
+                    <span className="font-mono-num text-[10px] text-[#94a3b8] shrink-0">
+                      {joinCode.length}/{ROOM_CODE_LENGTH}
+                    </span>
                   </div>
-                  <input
-                    type="text"
-                    dir="ltr"
-                    inputMode="text"
-                    autoCapitalize="characters"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    maxLength={ROOM_CODE_LENGTH}
-                    value={joinCode}
-                    onChange={(ev) => {
-                      setJoinCode(normalizeRoomCode(ev.target.value));
-                      if (notice) setNotice(null);
-                    }}
-                    onKeyDown={(ev) => {
-                      if (ev.key === 'Enter' && joinCode.length === ROOM_CODE_LENGTH) {
-                        void handleJoinRoom();
-                      }
-                    }}
-                    placeholder={c.codePlaceholder}
-                    className="w-full h-11 px-3 bg-[#0b0907] border border-[#5a4a36] text-center font-mono-num text-base tracking-[0.22em] text-[#f5d29c] placeholder:text-[#7f7363] placeholder:text-xs placeholder:tracking-normal focus:outline-none focus:border-[#d99b4c]"
-                  />
+
+                  {/* Hidden-IME visual 6-slot code display */}
+                  <div dir="ltr" aria-label={c.codePlaceholder} className="grid grid-cols-6 gap-1 sm:gap-1.5">
+                    {Array.from({ length: ROOM_CODE_LENGTH }).map((_, idx) => {
+                      const ch = joinCode[idx] ?? '';
+                      const active = idx === joinCode.length;
+                      return (
+                        <div
+                          key={idx}
+                          style={{
+                            borderColor: active
+                              ? 'var(--theme-accent)'
+                              : ch
+                                ? 'var(--theme-border-strong)'
+                                : 'var(--theme-border)',
+                            background:
+                              'linear-gradient(180deg, rgba(8,14,24,0.88), rgba(14,22,38,0.82))',
+                            color: 'var(--theme-accent-bright)',
+                            boxShadow: active ? '0 0 10px var(--theme-btn-pri-glow)' : 'inset 0 1px 0 rgba(255,255,255,0.08)',
+                          }}
+                          className="h-8 sm:h-9 rounded-md border flex items-center justify-center font-mono-num text-sm sm:text-base font-bold leading-none select-none"
+                        >
+                          {ch || (active ? '_' : '')}
+                        </div>
+                      );
+                    })}
+                  </div>
+
                   {notice && (
                     <div
-                      className={`px-3 py-1.5 border text-[11px] text-center ${
+                      className={`px-2 py-0.5 rounded border text-[10px] text-center truncate ${
                         notice.kind === 'err'
                           ? 'border-[#a84a3c]/55 bg-[#24110f]/90 text-[#f2bfb6]'
                           : 'border-[#c69a52]/40 bg-[#1e160e]/90 text-[#e8cf9f]'
@@ -624,24 +666,33 @@ export function OnlineModal({
                     </div>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleJoinRoom()}
-                  disabled={busyAction !== null || joinCode.length !== ROOM_CODE_LENGTH}
-                  className="w-full min-h-[44px] px-5 obsidian-btn-secondary font-display text-sm font-semibold tracking-[0.06em] flex items-center justify-center gap-2 disabled:opacity-45"
-                >
-                  {busyAction === 'join' ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <DoorOpen className="h-4 w-4 text-[#d99b4c]" />
-                  )}
-                  <span>{c.joinRoom}</span>
-                </button>
               </div>
+
+              {/* Liquid Glass In-Game Keyboard (zero scroll, zero clipping, suppresses Android IME) */}
+              <InGameKeyboard
+                lang={lang}
+                value={joinCode}
+                maxLength={ROOM_CODE_LENGTH}
+                forceUppercase
+                sanitize={normalizeRoomCode}
+                compact
+                onChange={(next) => {
+                  setJoinCode(next);
+                  if (notice) setNotice(null);
+                }}
+                onSubmit={() => {
+                  if (joinCode.length === ROOM_CODE_LENGTH && busyAction === null) {
+                    void handleJoinRoom();
+                  }
+                }}
+                submitLabel={busyAction === 'join' ? '...' : c.joinRoom}
+                submitDisabled={busyAction !== null || joinCode.length !== ROOM_CODE_LENGTH}
+              />
             </div>
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

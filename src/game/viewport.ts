@@ -116,7 +116,7 @@ export async function toggleFullscreen(
     }
   }
 
-  const el = (targetEl ?? document.documentElement) as WebkitElement;
+  const el = (document.documentElement ?? targetEl) as WebkitElement;
   try {
     void hideSystemBars();
     if (typeof el.requestFullscreen === 'function') {

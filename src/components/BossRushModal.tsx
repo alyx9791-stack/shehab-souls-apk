@@ -32,7 +32,7 @@ export function BossRushModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/84 backdrop-blur-sm p-3 sm:p-5"
+      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/84 backdrop-blur-sm p-3 sm:p-5"
       onClick={onClose}
     >
       <div
@@ -139,7 +139,7 @@ export function BossRushVictoryModal({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/86 backdrop-blur-sm p-3 sm:p-5">
+    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/86 backdrop-blur-sm p-3 sm:p-5">
       <div className="w-full max-w-xl max-h-[92dvh] overflow-y-auto touch-auto obsidian-panel animate-panel-enter p-5 sm:p-7 flex flex-col gap-4 text-center">
         <div className="flex flex-col items-center gap-2">
           <Trophy className="h-9 w-9 text-[#f5d29c]" />
@@ -227,7 +227,7 @@ export function NgPlusModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/84 backdrop-blur-sm p-5"
+      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/84 backdrop-blur-sm p-5"
       onClick={onClose}
     >
       <div

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   Compass,
@@ -413,11 +413,15 @@ export function LoadoutModal({
   const e = getExpansionStrings(lang);
   const [tab, setTab] = useState<'charms' | 'skills'>(initialTab);
 
+  useEffect(() => {
+    if (open) setTab(initialTab);
+  }, [open, initialTab]);
+
   if (!open) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/84 backdrop-blur-sm p-3 sm:p-5"
+      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/84 backdrop-blur-sm p-3 sm:p-5"
       onClick={onClose}
     >
       <div

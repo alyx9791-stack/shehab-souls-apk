@@ -4,14 +4,32 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 
-type PeerAction = 'idle' | 'run' | 'jump' | 'dash' | 'attack' | 'heal' | 'dead';
+type PeerAction =
+  | 'idle'
+  | 'run'
+  | 'sprint'
+  | 'slide'
+  | 'crawl'
+  | 'door'
+  | 'jump'
+  | 'dash'
+  | 'attack'
+  | 'heal'
+  | 'dead';
 type BossEventKind =
   | 'boss_spawn'
+  | 'boss_intro_skip'
   | 'boss_phase'
   | 'boss_attack'
   | 'boss_stagger'
   | 'boss_defeated'
   | 'boss_reset';
+
+interface RoomWorldState {
+  openedDoors: string[];
+  openedShortcuts: string[];
+  unlockedKeys: string[];
+}
 
 interface PeerRecord {
   playerId: string;
@@ -101,6 +119,7 @@ interface RoomRecord {
   peers: Map<string, PeerRecord>;
   boss: BossSyncState | null;
   bossSeq: number;
+  worldState: RoomWorldState;
   processedHitIds: string[];
   processedHitSet: Set<string>;
   createdAt: string;
@@ -127,6 +146,10 @@ const HIT_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const VALID_ACTIONS = new Set<PeerAction>([
   'idle',
   'run',
+  'sprint',
+  'slide',
+  'crawl',
+  'door',
   'jump',
   'dash',
   'attack',
@@ -135,6 +158,7 @@ const VALID_ACTIONS = new Set<PeerAction>([
 ]);
 const VALID_BOSS_EVENTS = new Set<BossEventKind>([
   'boss_spawn',
+  'boss_intro_skip',
   'boss_phase',
   'boss_attack',
   'boss_stagger',
@@ -189,6 +213,47 @@ function sanitizeBossId(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const clean = raw.trim();
   return ROOM_ID_RE.test(clean) ? clean : null;
+}
+
+const WORLD_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const MAX_WORLD_IDS = 128;
+
+function sanitizeWorldIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (!WORLD_ID_RE.test(clean) || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_WORLD_IDS) break;
+  }
+  return out;
+}
+
+function mergeWorldState(
+  target: RoomWorldState,
+  incoming: { openedDoors?: unknown; openedShortcuts?: unknown; unlockedKeys?: unknown }
+): boolean {
+  let changed = false;
+  const mergeList = (dest: string[], raw: unknown) => {
+    const clean = sanitizeWorldIds(raw);
+    if (clean.length === 0) return;
+    const set = new Set(dest);
+    for (const id of clean) {
+      if (!set.has(id) && dest.length < MAX_WORLD_IDS) {
+        dest.push(id);
+        set.add(id);
+        changed = true;
+      }
+    }
+  };
+  mergeList(target.openedDoors, incoming.openedDoors);
+  mergeList(target.openedShortcuts, incoming.openedShortcuts);
+  mergeList(target.unlockedKeys, incoming.unlockedKeys);
+  return changed;
 }
 
 function sanitizeColor(raw: unknown): string {
@@ -336,6 +401,7 @@ function toPublicRoom(room: RoomRecord) {
     maxPeers: MAX_PEERS,
     hostRoomId: room.hostRoomId,
     boss: room.boss,
+    worldState: room.worldState,
     createdAt: room.createdAt,
     updatedAt: room.updatedAt,
   };
@@ -494,6 +560,7 @@ async function startServer(): Promise<void> {
       peers,
       boss: null,
       bossSeq: 0,
+      worldState: { openedDoors: [], openedShortcuts: [], unlockedKeys: [] },
       processedHitIds: [],
       processedHitSet: new Set<string>(),
       createdAt: nowIso,
@@ -863,6 +930,36 @@ async function startServer(): Promise<void> {
       broadcastRoomEvent(code, 'boss:hit', hitPayload, undefined, room.guestId);
     }
     res.json({ ok: true, deduped: false });
+  });
+
+  // Co-op world lock/unlock state sync (doors, lever shortcuts, and keys)
+  app.post('/api/rooms/:code/world', (req: Request, res: Response) => {
+    const code = sanitizeCode(req.params.code);
+    const playerId = sanitizePlayerId(req.body?.playerId);
+    if (!code || !playerId) {
+      res.status(400).json({ error: 'Invalid world sync payload.' });
+      return;
+    }
+    const room = rooms.get(code);
+    if (!room) {
+      res.status(404).json({ error: 'Room not found.' });
+      return;
+    }
+    if (room.hostId !== playerId && room.guestId !== playerId) {
+      res.status(403).json({ error: 'Not a member of this room.' });
+      return;
+    }
+
+    const changed = mergeWorldState(room.worldState, {
+      openedDoors: req.body?.openedDoors,
+      openedShortcuts: req.body?.openedShortcuts,
+      unlockedKeys: req.body?.unlockedKeys,
+    });
+    room.lastActivityMs = Date.now();
+    if (changed) {
+      broadcastRoomEvent(code, 'world:sync', room.worldState, playerId);
+    }
+    res.json({ ok: true, worldState: room.worldState });
   });
 
   // Guest leaves room (or host closes via POST action)

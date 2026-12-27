@@ -4,6 +4,7 @@ export interface HelmAnimOpts {
   bobY?: number;
   tilt?: number;
   glint?: number;
+  stage?: 1 | 2 | 3;
 }
 
 export function drawCharacterHelm(
@@ -19,6 +20,103 @@ export function drawCharacterHelm(
   ctx.lineWidth = 1.9;
 
   switch (skin.helmStyle) {
+    case 'eclipse_ridged': {
+      const stage = headOpts?.stage ?? 1;
+      // Stage 3 Eclipse Sovereign radiant halo + iron thorn crown behind helm
+      if (stage >= 3) {
+        ctx.save();
+        ctx.strokeStyle = hitFlash > 0.2 ? '#fff0eb' : '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.72;
+        ctx.beginPath();
+        ctx.arc(1, -46, 17.5, 0, Math.PI * 2);
+        ctx.stroke();
+        for (let i = 0; i < 6; i++) {
+          const a = -Math.PI * 0.9 + (i / 5) * Math.PI * 0.85;
+          ctx.beginPath();
+          ctx.moveTo(1 + Math.cos(a) * 14, -46 + Math.sin(a) * 14);
+          ctx.lineTo(1 + Math.cos(a) * 21.5, -46 + Math.sin(a) * 21.5);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Dark tattered neck cowl / throat drape
+      ctx.fillStyle = hitFlash > 0.2 ? '#e69d94' : skin.cloakColor;
+      ctx.beginPath();
+      ctx.moveTo(-13, -33);
+      ctx.quadraticCurveTo(-11, -44, 0, -45);
+      ctx.quadraticCurveTo(11, -44, 12, -33);
+      ctx.lineTo(5, -31);
+      ctx.lineTo(0, -34);
+      ctx.lineTo(-6, -31);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Weathered steel rounded domed skull plate
+      const steelGrad = ctx.createRadialGradient(-3, -50, 2, 2, -44, 15);
+      if (hitFlash > 0.2) {
+        steelGrad.addColorStop(0, '#fff2eb');
+        steelGrad.addColorStop(1, '#c97870');
+      } else {
+        steelGrad.addColorStop(0, stage >= 2 ? '#8fa4bf' : '#7b8796');
+        steelGrad.addColorStop(0.55, skin.armorColor);
+        steelGrad.addColorStop(1, '#252c37');
+      }
+      ctx.fillStyle = steelGrad;
+      ctx.beginPath();
+      ctx.moveTo(-10.5, -37);
+      ctx.quadraticCurveTo(-11.5, -56, 1, -57.5);
+      ctx.quadraticCurveTo(13, -56.5, 11.5, -37.5);
+      ctx.lineTo(4, -34.5);
+      ctx.lineTo(-4, -34.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Central vertical steel ridge crest & lateral cheek-plate ridges
+      ctx.fillStyle = hitFlash > 0.2 ? '#fff' : baseFill;
+      ctx.beginPath();
+      ctx.moveTo(0, -59.5);
+      ctx.lineTo(4.2, -56.5);
+      ctx.lineTo(5.2, -35);
+      ctx.lineTo(1.5, -35);
+      ctx.lineTo(0.8, -56);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Weathered diagonal scratch etching & Stage 2+ brow flange
+      ctx.strokeStyle = stage >= 2 ? '#bae6fd' : '#aebbc9';
+      ctx.lineWidth = stage >= 2 ? 1.3 : 1;
+      ctx.beginPath();
+      ctx.moveTo(-7, -50);
+      ctx.lineTo(-3, -47);
+      if (stage >= 2) {
+        ctx.moveTo(-8, -46);
+        ctx.lineTo(10, -46);
+      }
+      ctx.stroke();
+
+      // Narrow shadowed T-shaped visor slit with cyan glint
+      ctx.fillStyle = '#070a10';
+      ctx.fillRect(0.5, -45.5, 10.2, 3);
+      ctx.fillRect(5.2, -45.5, 2.2, 7.2);
+
+      // Faint cyan eye slit energy (brighter in Stage 2/3 and high combo)
+      ctx.fillStyle = skin.eyeColor;
+      ctx.beginPath();
+      ctx.arc(6.6, -44, comboHigh || stage >= 2 ? 2.1 : 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      if (stage >= 2) {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+        ctx.beginPath();
+        ctx.arc(6.6, -44, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
     case 'horned_mask': {
       // Iconic horned vessel mask
       const maskGrad = ctx.createRadialGradient(-2, -46, 2, 1, -43, 14);
@@ -717,7 +815,8 @@ function drawEye(
 
 export function drawHeldBlade(
   ctx: CanvasRenderingContext2D,
-  sword: SwordSkinDef
+  sword: SwordSkinDef,
+  starterSwordStage: 1 | 2 | 3 = 1
 ): void {
   const grad = ctx.createLinearGradient(0, -4, 0, 4);
   grad.addColorStop(0, sword.coreColor);
@@ -729,6 +828,99 @@ export function drawHeldBlade(
   ctx.lineWidth = 1.25;
 
   switch (sword.bladeStyle) {
+    case 'cracked_greatsword': {
+      // Weathered steel greatsword silhouette evolving across 3 tiers with cyan fracture energy
+      const bladeLen = starterSwordStage >= 3 ? 58 : starterSwordStage === 2 ? 56 : 54;
+      const shoulderX = bladeLen - 11;
+      const bladeHalfW = starterSwordStage >= 3 ? 6.0 : starterSwordStage === 2 ? 5.7 : 5.4;
+
+      if (starterSwordStage >= 2) {
+        ctx.save();
+        ctx.fillStyle =
+          starterSwordStage >= 3 ? 'rgba(56, 189, 248, 0.24)' : 'rgba(56, 189, 248, 0.13)';
+        ctx.beginPath();
+        ctx.moveTo(0, -(bladeHalfW + 3));
+        ctx.lineTo(shoulderX, -7.2);
+        ctx.lineTo(bladeLen + 3.5, 0);
+        ctx.lineTo(shoulderX, 7.2);
+        ctx.lineTo(0, bladeHalfW + 3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(0, -bladeHalfW);
+      ctx.lineTo(shoulderX, -4.6);
+      ctx.lineTo(bladeLen, 0);
+      ctx.lineTo(shoulderX, 4.6);
+      ctx.lineTo(0, bladeHalfW);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Tempered cyan cutting edge in Tier 2+
+      if (starterSwordStage >= 2) {
+        ctx.strokeStyle = starterSwordStage >= 3 ? '#e0f2fe' : '#7dd3fc';
+        ctx.lineWidth = starterSwordStage >= 3 ? 1.55 : 1.05;
+        ctx.beginPath();
+        ctx.moveTo(3, -bladeHalfW + 0.5);
+        ctx.lineTo(shoulderX, -4.4);
+        ctx.lineTo(bladeLen, 0);
+        ctx.stroke();
+      }
+
+      // Jagged cyan crack veins pulsing along blade face
+      ctx.save();
+      ctx.strokeStyle = starterSwordStage >= 3 ? '#a5f3fc' : sword.sparkColor;
+      ctx.lineWidth = starterSwordStage >= 3 ? 1.9 : starterSwordStage === 2 ? 1.6 : 1.35;
+      ctx.beginPath();
+      ctx.moveTo(8, -1.2);
+      ctx.lineTo(14, 1.8);
+      ctx.lineTo(20, -2.4);
+      ctx.lineTo(27, 2.2);
+      ctx.lineTo(35, -1.5);
+      ctx.lineTo(bladeLen - 6, 0.2);
+      ctx.stroke();
+
+      if (starterSwordStage >= 2) {
+        ctx.strokeStyle = sword.coreColor;
+        ctx.lineWidth = starterSwordStage >= 3 ? 1.15 : 0.9;
+        ctx.beginPath();
+        ctx.moveTo(15, 1.6);
+        ctx.lineTo(18, 4.0);
+        ctx.moveTo(27, 2.1);
+        ctx.lineTo(31, 4.1);
+        ctx.moveTo(20, -2.2);
+        ctx.lineTo(25, -4.2);
+        if (starterSwordStage >= 3) {
+          ctx.moveTo(35, -1.5);
+          ctx.lineTo(41, -3.9);
+          ctx.moveTo(39, 0.8);
+          ctx.lineTo(44, 3.6);
+        }
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = sword.coreColor;
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(15, 1.6);
+        ctx.lineTo(18, 3.8);
+        ctx.moveTo(27, 2.1);
+        ctx.lineTo(31, 3.9);
+        ctx.stroke();
+      }
+
+      // Crossguard fracture core gem for Tier 2/3
+      if (starterSwordStage >= 2) {
+        ctx.fillStyle = starterSwordStage >= 3 ? '#e0f2fe' : '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(1.5, 0, starterSwordStage >= 3 ? 2.4 : 1.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      break;
+    }
     case 'cleaver':
       ctx.beginPath();
       ctx.moveTo(0, -4);

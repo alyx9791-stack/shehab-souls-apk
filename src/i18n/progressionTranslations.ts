@@ -908,6 +908,11 @@ export const PROGRESSION_TRANSLATIONS: Record<LanguageCode, ProgressionStrings> 
 };
 
 const CHARACTER_SKIN_NAMES: Record<CharacterSkinId, Record<LanguageCode, string>> = {
+  eclipse_knight: {
+    en: 'Shehab Eclipse Knight', ar: 'فارس الكسوف البدائي', fr: 'Chevalier d’Éclipse Shehab', es: 'Caballero Eclipse Shehab',
+    pt: 'Cavaleiro do Eclipse Shehab', de: 'Shehab-Finsternisritter', it: 'Cavaliere dell’Eclissi Shehab', ru: 'Рыцарь Затмения Шахаб',
+    tr: 'Shehab Tutulma Şövalyesi', zh: '蚀月骑士·谢哈布', ja: '日蝕の騎士シェハブ', ko: '일식의 기사 셰하브',
+  },
   ash_knight: {
     en: 'Ash Knight', ar: 'فارس الرماد', fr: 'Chevalier des Cendres', es: 'Caballero Ceniza',
     pt: 'Cavaleiro das Cinzas', de: 'Ascheritter', it: 'Cavaliere di Cenere', ru: 'Рыцарь Пепла',
@@ -991,6 +996,11 @@ const CHARACTER_SKIN_NAMES: Record<CharacterSkinId, Record<LanguageCode, string>
 };
 
 const SWORD_SKIN_NAMES: Record<SwordSkinId, Record<LanguageCode, string>> = {
+  eclipse_greatsword: {
+    en: 'Eclipse Greatsword', ar: 'سيف فارس الكسوف', fr: 'Espadon d’Éclipse', es: 'Mandoble Eclipse',
+    pt: 'Montante do Eclipse', de: 'Finsternis-Großschwert', it: 'Spadone Eclissi', ru: 'Двуручник Затмения',
+    tr: 'Tutulma Büyük Kılıcı', zh: '蚀月巨剑', ja: '日蝕の大剣', ko: '일식 대검',
+  },
   pilgrim_nail: {
     en: 'Pilgrim Nail', ar: 'نصل الحاج', fr: 'Clou du Pèlerin', es: 'Clavo del Peregrino',
     pt: 'Prego do Peregrino', de: 'Pilgernagel', it: 'Chiodo del Pellegrino', ru: 'Гвоздь Пилигрима',

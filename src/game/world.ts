@@ -57,9 +57,9 @@ function doorExit(
     return {
       id,
       side,
-      x: roomLeft - 8,
+      x: roomLeft + 26,
       y: opts?.y ?? -165,
-      w: opts?.w ?? 46,
+      w: opts?.w ?? 54,
       h: opts?.h ?? 165,
       toRoomId,
       spawnX,
@@ -74,9 +74,9 @@ function doorExit(
     return {
       id,
       side,
-      x: roomRight - 38,
+      x: roomRight - 80,
       y: opts?.y ?? -165,
-      w: opts?.w ?? 46,
+      w: opts?.w ?? 54,
       h: opts?.h ?? 165,
       toRoomId,
       spawnX,
@@ -87,28 +87,12 @@ function doorExit(
       directOpen: opts?.directOpen,
     };
   }
-  if (side === 'top') {
-    return {
-      id,
-      side,
-      x: (opts?.xOffset ?? 0) - 52,
-      y: opts?.y ?? -350,
-      w: opts?.w ?? 104,
-      h: opts?.h ?? 130,
-      toRoomId,
-      spawnX,
-      spawnY,
-      requiresKey: opts?.requiresKey,
-      shortcutId: opts?.shortcutId,
-      doorId: opts?.doorId,
-      directOpen: opts?.directOpen,
-    };
-  }
+  // All interior/mid-room exits standardize to the uniform elevated Y-band (-345 top, 145 height, -200 bottom threshold)
   return {
     id,
     side,
     x: (opts?.xOffset ?? 0) - 52,
-    y: opts?.y ?? -145,
+    y: opts?.y ?? -345,
     w: opts?.w ?? 104,
     h: opts?.h ?? 145,
     toRoomId,
@@ -185,16 +169,17 @@ export const WORLD_ROOMS: RoomDef[] = [
     isHub: true,
     platforms: [
       { x: -420, y: -125, w: 180 },
-      { x: 220, y: -125, w: 190 },
+      { x: 140, y: -120, w: 160 },
+      { x: 200, y: -200, w: 200 },
       { x: -80, y: -225, w: 160 },
     ],
     exits: [
       doorExit('e_cs_gate', 'right', -640, 640, 'courtyard_gate', -690),
-      doorExit('e_cs_sc', 'top', -640, 640, 'courtyard_cloister', 360, -140, {
-        xOffset: 315,
+      doorExit('e_cs_sc', 'top', -640, 640, 'courtyard_cloister', 0, -200, {
+        xOffset: 300,
         shortcutId: 'sc_courtyard_1',
-        y: -275,
-        h: 150,
+        y: -345,
+        h: 145,
       }),
     ],
     enemies: [],
@@ -314,11 +299,11 @@ export const WORLD_ROOMS: RoomDef[] = [
     groundY: 0,
     ceilY: -500,
     platforms: [
-      { x: -560, y: -135, w: 200 },
-      { x: -120, y: -185, w: 240 },
-      { x: 320, y: -135, w: 200 },
-      { x: -240, y: -295, w: 190 },
-      { x: 240, y: -295, w: 190 },
+      { x: -540, y: -130, w: 190 },
+      { x: -280, y: -150, w: 160 },
+      { x: -110, y: -200, w: 220 },
+      { x: 120, y: -150, w: 160 },
+      { x: 340, y: -130, w: 190 },
     ],
     slopes: [
       { id: 'sl_cc_1', x1: -520, y1: 0, x2: -320, y2: -48, kind: 'ramp' },
@@ -336,7 +321,7 @@ export const WORLD_ROOMS: RoomDef[] = [
     exits: [
       doorExit('e_cc_b2', 'left', -840, 840, 'courtyard_b2', 460),
       doorExit('e_cc_b3', 'right', -840, 840, 'courtyard_b3', -470),
-      doorExit('e_cc_b4', 'top', -840, 840, 'courtyard_b4', -320, 0, { xOffset: -145, y: -405, h: 140 }),
+      doorExit('e_cc_b4', 'top', -840, 840, 'courtyard_b4', 0, -200, { xOffset: 0, y: -345, h: 145 }),
     ],
     enemies: [
       { id: 'en_cc_1', kind: 'penitent_guard', x: -300, y: 0, patrolSpan: 170, tier: 1 },
@@ -403,8 +388,13 @@ export const WORLD_ROOMS: RoomDef[] = [
     mapY: 1,
     bossId: 'gravemaw',
     bossBonusResource: { kind: 'boneShards', amount: 2 },
+    extraPlatforms: [
+      { x: -330, y: -125, w: 170 },
+      { x: 160, y: -125, w: 170 },
+      { x: -100, y: -200, w: 200 },
+    ],
     exits: [
-      doorExit('e_cb4_down', 'left', -580, 580, 'courtyard_cloister', -145, -265),
+      doorExit('e_cb4_down', 'left', -580, 580, 'courtyard_cloister', 0, -200),
       doorExit('e_cb4_b5', 'right', -580, 580, 'courtyard_b5', -470),
     ],
   }),
@@ -431,9 +421,14 @@ export const WORLD_ROOMS: RoomDef[] = [
     mapY: 2,
     bossId: 'behemoth',
     bossBonusResource: { kind: 'ironShards', amount: 2 },
+    extraPlatforms: [
+      { x: -330, y: -125, w: 170 },
+      { x: 50, y: -130, w: 160 },
+      { x: 140, y: -200, w: 200 },
+    ],
     exits: [
       doorExit('e_cb3_prev', 'left', -580, 580, 'courtyard_cloister', 710),
-      doorExit('e_cb3_b5', 'top', -580, 580, 'courtyard_b5', 420, 0, { xOffset: 245, y: -365, h: 140 }),
+      doorExit('e_cb3_b5', 'top', -580, 580, 'courtyard_b5', 0, -225, { xOffset: 240, y: -345, h: 145 }),
       doorExit('e_cb3_crypt', 'right', -580, 580, 'crypt_shrine', -520, 0, {
         doorId: 'door_bee_entrance',
         directOpen: true,
@@ -457,9 +452,9 @@ export const WORLD_ROOMS: RoomDef[] = [
     shrineX: 0,
     isHub: true,
     platforms: [
-      { x: -410, y: -120, w: 195 },
-      { x: -335, y: -230, w: 165 },
-      { x: 215, y: -120, w: 195 },
+      { x: 180, y: -120, w: 180 },
+      { x: -100, y: -130, w: 160 },
+      { x: -355, y: -200, w: 200 },
     ],
     exits: [
       doorExit('e_crs_prev', 'left', -640, 640, 'crypt_ossuary', 720, 0, {
@@ -486,8 +481,8 @@ export const WORLD_ROOMS: RoomDef[] = [
     loreNotes: [
       {
         id: 'lore_crypt',
-        x: -255,
-        y: -230,
+        x: -20,
+        y: -130,
         titleKey: 'lore_crypt_t',
         bodyKey: 'lore_crypt_b',
         title: 'Waxen Epitaph',
@@ -610,11 +605,11 @@ export const WORLD_ROOMS: RoomDef[] = [
     groundY: 0,
     ceilY: -495,
     platforms: [
-      { x: -550, y: -145, w: 205 },
-      { x: -135, y: -195, w: 260 },
-      { x: 295, y: -145, w: 205 },
-      { x: -345, y: -280, w: 180 },
-      { x: 145, y: -280, w: 180 },
+      { x: -550, y: -135, w: 190 },
+      { x: -280, y: -155, w: 170 },
+      { x: -110, y: -200, w: 220 },
+      { x: 120, y: -155, w: 170 },
+      { x: 340, y: -135, w: 190 },
     ],
     slopes: [
       { id: 'sl_crm_1', x1: -620, y1: 0, x2: -400, y2: -50, kind: 'ramp' },
@@ -634,8 +629,10 @@ export const WORLD_ROOMS: RoomDef[] = [
         doorId: 'door_bee_mire_b3',
         directOpen: true,
       }),
-      doorExit('e_crm_d', 'bottom', -860, 860, 'crypt_b4', 0, 0, {
-        xOffset: 10,
+      doorExit('e_crm_d', 'top', -860, 860, 'crypt_b4', 0, -200, {
+        xOffset: 0,
+        y: -345,
+        h: 145,
         doorId: 'door_bee_mire_b4',
         directOpen: true,
       }),
@@ -688,14 +685,16 @@ export const WORLD_ROOMS: RoomDef[] = [
     bossId: 'shackle',
     bossBonusResource: { kind: 'ironShards', amount: 2 },
     extraPlatforms: [
-      { x: -335, y: -124, w: 175 },
-      { x: 160, y: -124, w: 175 },
-      { x: -92, y: -226, w: 184 },
+      { x: -330, y: -125, w: 170 },
+      { x: 160, y: -125, w: 170 },
+      { x: -100, y: -200, w: 200 },
     ],
     exits: [
       doorExit('e_crb3_r', 'right', -580, 580, 'crypt_mire', -700),
-      doorExit('e_crb3_d', 'bottom', -580, 580, 'crypt_b5', 0, 0, {
+      doorExit('e_crb3_d', 'top', -580, 580, 'crypt_b5', 0, -200, {
         xOffset: 0,
+        y: -345,
+        h: 145,
         doorId: 'door_bee_b3_b5',
         directOpen: true,
       }),
@@ -711,12 +710,12 @@ export const WORLD_ROOMS: RoomDef[] = [
     bossId: 'lantern',
     bossBonusResource: { kind: 'shrineOfferings', amount: 1 },
     extraPlatforms: [
-      { x: -330, y: -124, w: 175 },
-      { x: 155, y: -124, w: 175 },
-      { x: -92, y: -228, w: 184 },
+      { x: -330, y: -125, w: 170 },
+      { x: 160, y: -125, w: 170 },
+      { x: -100, y: -200, w: 200 },
     ],
     exits: [
-      doorExit('e_crb4_u', 'top', -580, 580, 'crypt_mire', 10, 0, { xOffset: 0, y: -365, h: 140 }),
+      doorExit('e_crb4_u', 'top', -580, 580, 'crypt_mire', 0, -200, { xOffset: 0, y: -345, h: 145 }),
       doorExit('e_crb4_l', 'left', -580, 580, 'crypt_b5', 460, 0, {
         doorId: 'door_bee_b4_b5',
         directOpen: true,
@@ -737,13 +736,13 @@ export const WORLD_ROOMS: RoomDef[] = [
     bossId: 'catacomb',
     bossBonusResource: { kind: 'cinderRelics', amount: 1 },
     extraPlatforms: [
-      { x: -350, y: -124, w: 185 },
-      { x: 165, y: -124, w: 185 },
-      { x: -105, y: -228, w: 210 },
+      { x: -330, y: -125, w: 170 },
+      { x: 160, y: -125, w: 170 },
+      { x: -100, y: -200, w: 200 },
     ],
     exits: [
       doorExit('e_crb5_r', 'right', -580, 580, 'crypt_b4', -460),
-      doorExit('e_crb5_u', 'top', -580, 580, 'crypt_b3', 0, 0, { xOffset: 0, y: -365, h: 140 }),
+      doorExit('e_crb5_u', 'top', -580, 580, 'crypt_b3', 0, -200, { xOffset: 0, y: -345, h: 145 }),
     ],
   }),
 
@@ -764,13 +763,16 @@ export const WORLD_ROOMS: RoomDef[] = [
     isHub: true,
     platforms: [
       { x: -380, y: -125, w: 180 },
-      { x: 200, y: -125, w: 190 },
+      { x: 50, y: -130, w: 160 },
+      { x: 140, y: -200, w: 200 },
     ],
     exits: [
       doorExit('e_frs_l', 'left', -620, 620, 'crypt_shrine', 500),
       doorExit('e_frs_r', 'right', -620, 620, 'frost_nave', -700),
-      doorExit('e_frs_d', 'bottom', -620, 620, 'foundry_shrine', 0, 0, {
+      doorExit('e_frs_d', 'top', -620, 620, 'foundry_shrine', -200, -200, {
         xOffset: 240,
+        y: -345,
+        h: 145,
         doorId: 'door_frost_foundry_hub',
         directOpen: true,
       }),
@@ -891,7 +893,7 @@ export const WORLD_ROOMS: RoomDef[] = [
     ceilY: -490,
     platforms: [
       { x: -500, y: -145, w: 200 },
-      { x: -100, y: -195, w: 240 },
+      { x: -110, y: -200, w: 220 },
       { x: 300, y: -145, w: 200 },
       { x: 20, y: -295, w: 200 },
     ],
@@ -909,7 +911,7 @@ export const WORLD_ROOMS: RoomDef[] = [
     exits: [
       doorExit('e_frg_l', 'left', -820, 820, 'frost_b2', 460),
       doorExit('e_frg_r', 'right', -820, 820, 'frost_b3', -460),
-      doorExit('e_frg_u', 'top', -820, 820, 'frost_b4', -140, 0, { xOffset: 110, y: -395, h: 140 }),
+      doorExit('e_frg_u', 'top', -820, 820, 'frost_b4', 0, -200, { xOffset: 0, y: -345, h: 145 }),
     ],
     enemies: [
       { id: 'en_frg_1', kind: 'sentinel_knight', x: -240, y: 0, patrolSpan: 150, tier: 3, elite: true },
@@ -949,9 +951,14 @@ export const WORLD_ROOMS: RoomDef[] = [
     mapY: 2,
     bossId: 'glacier',
     bossBonusResource: { kind: 'ironShards', amount: 3 },
+    extraPlatforms: [
+      { x: -330, y: -125, w: 170 },
+      { x: 160, y: -125, w: 170 },
+      { x: -100, y: -200, w: 200 },
+    ],
     exits: [
       doorExit('e_frb3_l', 'left', -580, 580, 'frost_gallery', 700),
-      doorExit('e_frb3_u', 'top', -580, 580, 'frost_b5', -140, 0, { xOffset: 0, y: -365, h: 140 }),
+      doorExit('e_frb3_u', 'top', -580, 580, 'frost_b5', 0, -200, { xOffset: 0, y: -345, h: 145 }),
     ],
   }),
   bossRoom({
@@ -963,8 +970,13 @@ export const WORLD_ROOMS: RoomDef[] = [
     mapY: 1,
     bossId: 'choirmaster',
     bossBonusResource: { kind: 'boneShards', amount: 2 },
+    extraPlatforms: [
+      { x: -330, y: -125, w: 170 },
+      { x: 160, y: -125, w: 170 },
+      { x: -100, y: -200, w: 200 },
+    ],
     exits: [
-      doorExit('e_frb4_d', 'bottom', -580, 580, 'frost_gallery', 110, -275),
+      doorExit('e_frb4_d', 'top', -580, 580, 'frost_gallery', 0, -200, { xOffset: 0, y: -345, h: 145 }),
       doorExit('e_frb4_r', 'right', -580, 580, 'frost_b5', -460),
     ],
   }),
@@ -978,9 +990,14 @@ export const WORLD_ROOMS: RoomDef[] = [
     bossId: 'wintersire',
     bossGrantKey: 'foundry_key',
     bossBonusResource: { kind: 'cinderRelics', amount: 1 },
+    extraPlatforms: [
+      { x: -330, y: -125, w: 170 },
+      { x: 160, y: -125, w: 170 },
+      { x: -100, y: -200, w: 200 },
+    ],
     exits: [
       doorExit('e_frb5_l', 'left', -580, 580, 'frost_b4', 460),
-      doorExit('e_frb5_d', 'bottom', -580, 580, 'frost_b3', 0, 0),
+      doorExit('e_frb5_d', 'top', -580, 580, 'frost_b3', 0, -200, { xOffset: 0, y: -345, h: 145 }),
       doorExit('e_frb5_foundry', 'right', -580, 580, 'foundry_shrine', -500, 0, {
         doorId: 'door_frost_exit_foundry',
         directOpen: true,
@@ -1004,15 +1021,16 @@ export const WORLD_ROOMS: RoomDef[] = [
     shrineX: -110,
     isHub: true,
     platforms: [
-      { x: -380, y: -125, w: 180 },
-      { x: 200, y: -125, w: 190 },
+      { x: 180, y: -125, w: 180 },
+      { x: -50, y: -130, w: 160 },
+      { x: -300, y: -200, w: 200 },
     ],
     exits: [
       doorExit('e_fos_l', 'left', -620, 620, 'frost_b5', 460, 0, {
         doorId: 'door_frost_exit_foundry',
         directOpen: true,
       }),
-      doorExit('e_fos_u', 'top', -620, 620, 'frost_shrine', 120, 0, { xOffset: -200, y: -275, h: 150 }),
+      doorExit('e_fos_u', 'top', -620, 620, 'frost_shrine', 240, -200, { xOffset: -200, y: -345, h: 145 }),
       doorExit('e_fos_r', 'right', -620, 620, 'foundry_furnace', -700),
     ],
     enemies: [],
@@ -1117,11 +1135,18 @@ export const WORLD_ROOMS: RoomDef[] = [
     mapY: 3,
     bossId: 'automaton',
     bossBonusResource: { kind: 'ironShards', amount: 3 },
+    extraPlatforms: [
+      { x: -330, y: -125, w: 170 },
+      { x: 160, y: -125, w: 170 },
+      { x: -100, y: -200, w: 200 },
+    ],
     exits: [
       doorExit('e_fob2_l', 'left', -580, 580, 'foundry_b1', 460),
       doorExit('e_fob2_r', 'right', -580, 580, 'foundry_bridge', -700),
-      doorExit('e_fob2_abyss', 'bottom', -580, 580, 'abyss_shrine', 0, 0, {
+      doorExit('e_fob2_abyss', 'top', -580, 580, 'abyss_shrine', 240, -200, {
         xOffset: 0,
+        y: -345,
+        h: 145,
         requiresKey: 'abyssal_seal',
       }),
     ],
@@ -1138,9 +1163,9 @@ export const WORLD_ROOMS: RoomDef[] = [
     groundY: 0,
     ceilY: -490,
     platforms: [
-      { x: -500, y: -155, w: 200 },
+      { x: -500, y: -150, w: 190 },
       { x: -120, y: -200, w: 240 },
-      { x: 300, y: -155, w: 200 },
+      { x: 310, y: -150, w: 190 },
     ],
     slopes: [
       { id: 'sl_fobr_1', x1: -540, y1: 0, x2: -260, y2: -72, kind: 'steps' },
@@ -1156,7 +1181,7 @@ export const WORLD_ROOMS: RoomDef[] = [
     exits: [
       doorExit('e_fobr_l', 'left', -820, 820, 'foundry_b2', 460),
       doorExit('e_fobr_r', 'right', -820, 820, 'foundry_b3', -460),
-      doorExit('e_fobr_d', 'bottom', -820, 820, 'foundry_b4', 0, 0, { xOffset: 0 }),
+      doorExit('e_fobr_d', 'top', -820, 820, 'foundry_b4', 0, -200, { xOffset: 0, y: -345, h: 145 }),
     ],
     enemies: [
       { id: 'en_fobr_1', kind: 'sentinel_knight', x: -240, y: 0, patrolSpan: 150, tier: 4, elite: true },
@@ -1209,8 +1234,13 @@ export const WORLD_ROOMS: RoomDef[] = [
     mapY: 4,
     bossId: 'crucible',
     bossBonusResource: { kind: 'shrineOfferings', amount: 1 },
+    extraPlatforms: [
+      { x: -330, y: -125, w: 170 },
+      { x: 160, y: -125, w: 170 },
+      { x: -100, y: -200, w: 200 },
+    ],
     exits: [
-      doorExit('e_fob4_u', 'top', -580, 580, 'foundry_bridge', 0, 0, { xOffset: 0, y: -365, h: 140 }),
+      doorExit('e_fob4_u', 'top', -580, 580, 'foundry_bridge', 0, -200, { xOffset: 0, y: -345, h: 145 }),
       doorExit('e_fob4_r', 'right', -580, 580, 'foundry_b5', -460),
     ],
   }),
@@ -1249,10 +1279,11 @@ export const WORLD_ROOMS: RoomDef[] = [
     isHub: true,
     platforms: [
       { x: -380, y: -125, w: 180 },
-      { x: 200, y: -125, w: 180 },
+      { x: 50, y: -130, w: 160 },
+      { x: 140, y: -200, w: 200 },
     ],
     exits: [
-      doorExit('e_abs_u', 'top', -620, 620, 'foundry_b2', 0, 0, { xOffset: 240, y: -275, h: 150 }),
+      doorExit('e_abs_u', 'top', -620, 620, 'foundry_b2', 0, -200, { xOffset: 240, y: -345, h: 145 }),
       doorExit('e_abs_l', 'left', -620, 620, 'abyss_cloister', 700),
       doorExit('e_abs_crown', 'right', -620, 620, 'crown_shrine', -500, 0, { requiresKey: 'crown_key' }),
     ],
@@ -1375,9 +1406,9 @@ export const WORLD_ROOMS: RoomDef[] = [
     groundY: 0,
     ceilY: -490,
     platforms: [
-      { x: -500, y: -160, w: 200 },
-      { x: -110, y: -205, w: 220 },
-      { x: 300, y: -160, w: 200 },
+      { x: -500, y: -150, w: 190 },
+      { x: -110, y: -200, w: 220 },
+      { x: 310, y: -150, w: 190 },
     ],
     slopes: [
       { id: 'sl_abv_1', x1: -560, y1: 0, x2: -320, y2: -70, kind: 'steps' },
@@ -1393,7 +1424,7 @@ export const WORLD_ROOMS: RoomDef[] = [
     exits: [
       doorExit('e_abv_r', 'right', -820, 820, 'abyss_b2', -460),
       doorExit('e_abv_l', 'left', -820, 820, 'abyss_b3', 460),
-      doorExit('e_abv_d', 'bottom', -820, 820, 'abyss_b4', 0, 0, { xOffset: 0 }),
+      doorExit('e_abv_d', 'top', -820, 820, 'abyss_b4', 0, -200, { xOffset: 0, y: -345, h: 145 }),
     ],
     enemies: [
       { id: 'en_abv_1', kind: 'sentinel_knight', x: -240, y: 0, patrolSpan: 150, tier: 5, elite: true },
@@ -1432,9 +1463,14 @@ export const WORLD_ROOMS: RoomDef[] = [
     mapY: 4,
     bossId: 'voidstalk',
     bossBonusResource: { kind: 'ironShards', amount: 3 },
+    extraPlatforms: [
+      { x: -330, y: -125, w: 170 },
+      { x: 160, y: -125, w: 170 },
+      { x: -100, y: -200, w: 200 },
+    ],
     exits: [
       doorExit('e_abb3_r', 'right', -580, 580, 'abyss_vault', -700),
-      doorExit('e_abb3_d', 'bottom', -580, 580, 'abyss_b5', 0, 0, { xOffset: 0 }),
+      doorExit('e_abb3_d', 'top', -580, 580, 'abyss_b5', 0, -200, { xOffset: 0, y: -345, h: 145 }),
     ],
   }),
   bossRoom({
@@ -1446,8 +1482,13 @@ export const WORLD_ROOMS: RoomDef[] = [
     mapY: 5,
     bossId: 'reliquary',
     bossBonusResource: { kind: 'shrineOfferings', amount: 1 },
+    extraPlatforms: [
+      { x: -330, y: -125, w: 170 },
+      { x: 160, y: -125, w: 170 },
+      { x: -100, y: -200, w: 200 },
+    ],
     exits: [
-      doorExit('e_abb4_u', 'top', -580, 580, 'abyss_vault', 0, 0, { xOffset: 0, y: -365, h: 140 }),
+      doorExit('e_abb4_u', 'top', -580, 580, 'abyss_vault', 0, -200, { xOffset: 0, y: -345, h: 145 }),
       doorExit('e_abb4_l', 'left', -580, 580, 'abyss_b5', 460),
       doorExit('e_abb4_r', 'right', -580, 580, 'abyss_vault', -700, 0, {
         doorId: 'door_abyss_b4_east',
@@ -1465,9 +1506,14 @@ export const WORLD_ROOMS: RoomDef[] = [
     bossId: 'abysslord',
     bossGrantKey: 'crown_key',
     bossBonusResource: { kind: 'cinderRelics', amount: 2 },
+    extraPlatforms: [
+      { x: -330, y: -125, w: 170 },
+      { x: 160, y: -125, w: 170 },
+      { x: -100, y: -200, w: 200 },
+    ],
     exits: [
       doorExit('e_abb5_r', 'right', -580, 580, 'abyss_b4', -460),
-      doorExit('e_abb5_u', 'top', -580, 580, 'abyss_b3', 0, 0, { xOffset: 0, y: -365, h: 140 }),
+      doorExit('e_abb5_u', 'top', -580, 580, 'abyss_b3', 0, -200, { xOffset: 0, y: -345, h: 145 }),
     ],
   }),
 
@@ -1487,12 +1533,13 @@ export const WORLD_ROOMS: RoomDef[] = [
     shrineX: 0,
     isHub: true,
     platforms: [
-      { x: -380, y: -125, w: 180 },
-      { x: 200, y: -125, w: 180 },
+      { x: 180, y: -125, w: 180 },
+      { x: -50, y: -130, w: 160 },
+      { x: -280, y: -200, w: 200 },
     ],
     exits: [
       doorExit('e_cws_l', 'left', -620, 620, 'crown_steps', 680),
-      doorExit('e_cws_u', 'top', -620, 620, 'crown_b1', 0, 0, { xOffset: -180, y: -275, h: 150 }),
+      doorExit('e_cws_u', 'top', -620, 620, 'crown_b1', 0, -200, { xOffset: -180, y: -345, h: 145 }),
       doorExit('e_cws_ab', 'right', -620, 620, 'abyss_shrine', 500),
     ],
     enemies: [],
@@ -1529,9 +1576,9 @@ export const WORLD_ROOMS: RoomDef[] = [
     groundY: 0,
     ceilY: -490,
     platforms: [
-      { x: -500, y: -155, w: 200 },
-      { x: -100, y: -210, w: 220 },
-      { x: 300, y: -155, w: 200 },
+      { x: -500, y: -150, w: 190 },
+      { x: -110, y: -200, w: 220 },
+      { x: 310, y: -150, w: 190 },
     ],
     slopes: [
       { id: 'sl_cwst_1', x1: -560, y1: 0, x2: -220, y2: -76, kind: 'steps' },
@@ -1541,7 +1588,7 @@ export const WORLD_ROOMS: RoomDef[] = [
     hasTraps: false,
     exits: [
       doorExit('e_cwst_r', 'right', -820, 820, 'crown_shrine', -500),
-      doorExit('e_cwst_u', 'top', -820, 820, 'crown_bridge', 0, 0, { xOffset: -100, y: -395, h: 140 }),
+      doorExit('e_cwst_u', 'top', -820, 820, 'crown_bridge', 0, -200, { xOffset: 0, y: -345, h: 145 }),
     ],
     enemies: [
       { id: 'en_cwst_1', kind: 'sentinel_knight', x: -240, y: 0, patrolSpan: 150, tier: 6, elite: true },
@@ -1578,8 +1625,13 @@ export const WORLD_ROOMS: RoomDef[] = [
     mapY: 0,
     bossId: 'ashenknight',
     bossBonusResource: { kind: 'ironShards', amount: 3 },
+    extraPlatforms: [
+      { x: -330, y: -125, w: 170 },
+      { x: 160, y: -125, w: 170 },
+      { x: -100, y: -200, w: 200 },
+    ],
     exits: [
-      doorExit('e_cwb1_d', 'bottom', -580, 580, 'crown_shrine', -180, 0, { xOffset: 0 }),
+      doorExit('e_cwb1_d', 'top', -580, 580, 'crown_shrine', -180, -200, { xOffset: 0, y: -345, h: 145 }),
       doorExit('e_cwb1_r', 'right', -580, 580, 'crown_b2', -460),
       doorExit('e_cwb1_l', 'left', -580, 580, 'crown_bridge', 680),
     ],
@@ -1613,9 +1665,9 @@ export const WORLD_ROOMS: RoomDef[] = [
     groundY: 0,
     ceilY: -490,
     platforms: [
-      { x: -500, y: -155, w: 200 },
-      { x: -100, y: -205, w: 220 },
-      { x: 300, y: -155, w: 200 },
+      { x: -500, y: -150, w: 190 },
+      { x: -110, y: -200, w: 220 },
+      { x: 310, y: -150, w: 190 },
     ],
     slopes: [
       { id: 'sl_cwbr_1', x1: -540, y1: 0, x2: -280, y2: -62, kind: 'ramp' },
@@ -1632,7 +1684,7 @@ export const WORLD_ROOMS: RoomDef[] = [
     exits: [
       doorExit('e_cwbr_r', 'right', -820, 820, 'crown_b1', -460),
       doorExit('e_cwbr_l', 'left', -820, 820, 'crown_b3', 460),
-      doorExit('e_cwbr_d', 'bottom', -820, 820, 'crown_steps', -100, 0, { xOffset: 0 }),
+      doorExit('e_cwbr_d', 'top', -820, 820, 'crown_steps', 0, -200, { xOffset: 0, y: -345, h: 145 }),
     ],
     enemies: [
       { id: 'en_cwbr_1', kind: 'sentinel_knight', x: -240, y: 0, patrolSpan: 150, tier: 6, elite: true },
@@ -1767,33 +1819,85 @@ const CRAWL_ARCH_LAYOUTS: Record<string, NonNullable<RoomDef['crawlArches']>> = 
 const ORIG_BOUNDS = new Map<string, { left: number; right: number }>();
 for (const room of WORLD_ROOMS) {
   ORIG_BOUNDS.set(room.id, { left: room.left, right: room.right });
-  const pad = room.bossId ? 170 : room.isHub ? 320 : 540;
+  // Double map grid coordinates so buffer exploration chambers sit cleanly on integer midpoints
+  room.mapX *= 2;
+  room.mapY *= 2;
+
+  // Massive ~3x world expansion: spacious cathedrals, monumental hubs, sprawling ruin corridors
+  const pad = room.bossId ? 760 : room.isHub ? 1160 : 2450;
   room.left -= pad;
   room.right += pad;
 
-  // Move left/right exit archways cleanly to the new spacious outer edges
+  // Move left/right exit archways cleanly inside the room interior (never buried in walls or clipped at edges)
   for (const ex of room.exits) {
     if (ex.side === 'left') {
-      ex.x = room.left - 8;
+      ex.w = Math.max(ex.w, 54);
+      ex.x = room.left + 26;
     } else if (ex.side === 'right') {
-      ex.x = room.right - 38;
+      ex.w = Math.max(ex.w, 54);
+      ex.x = room.right - ex.w - 26;
     }
   }
 
-  // Add subtle flanking platforms & environmental storytelling props in wide exploration wings
-  if (!room.bossId) {
-    const westEdge = room.left + 170;
-    const eastEdge = room.right - 330;
-    room.platforms.push({ x: westEdge, y: -132, w: 165 });
-    room.platforms.push({ x: eastEdge, y: -132, w: 165 });
-    if (!room.isHub) {
-      room.props.push(
-        { id: `${room.id}_wx_urn`, kind: 'urn', x: room.left + 150, y: 0 },
-        { id: `${room.id}_wx_cnd`, kind: 'candelabra', x: room.left + 320, y: 0 },
-        { id: `${room.id}_ex_cnd`, kind: 'candelabra', x: room.right - 320, y: 0 },
-        { id: `${room.id}_ex_rel`, kind: 'reliquary', x: room.right - 150, y: 0 }
-      );
-    }
+  // Enrich expanded wings with multi-tier platforms, props, and patrol encounters
+  if (room.bossId) {
+    // Monumental boss arena flanking elevated stone ledges (never blocking center or spawn runway)
+    const westLedge = room.left + 210;
+    const eastLedge = room.right - 390;
+    room.platforms.push({ x: westLedge, y: -128, w: 180 });
+    room.platforms.push({ x: eastLedge, y: -128, w: 180 });
+    room.props.push(
+      { id: `${room.id}_b_cnd_l`, kind: 'candelabra', x: room.left + 150, y: 0 },
+      { id: `${room.id}_b_cnd_r`, kind: 'candelabra', x: room.right - 150, y: 0 },
+      { id: `${room.id}_b_urn_l`, kind: 'urn', x: room.left + 320, y: 0 },
+      { id: `${room.id}_b_urn_r`, kind: 'urn', x: room.right - 320, y: 0 }
+    );
+  } else if (room.isHub) {
+    const westEdge = room.left + 190;
+    const eastEdge = room.right - 370;
+    room.platforms.push(
+      { x: westEdge, y: -128, w: 180 },
+      { x: westEdge + 360, y: -140, w: 190 },
+      { x: eastEdge - 360, y: -140, w: 190 },
+      { x: eastEdge, y: -128, w: 180 }
+    );
+    room.props.push(
+      { id: `${room.id}_hub_cnd_l`, kind: 'candelabra', x: room.left + 260, y: 0 },
+      { id: `${room.id}_hub_rel_l`, kind: 'reliquary', x: room.left + 640, y: 0 },
+      { id: `${room.id}_hub_rel_r`, kind: 'reliquary', x: room.right - 640, y: 0 },
+      { id: `${room.id}_hub_cnd_r`, kind: 'candelabra', x: room.right - 260, y: 0 }
+    );
+  } else {
+    const tier = room.regionTier;
+    const westSpan = [room.left + 220, room.left + 760, room.left + 1320, room.left + 1880];
+    const eastSpan = [room.right - 400, room.right - 940, room.right - 1500, room.right - 2060];
+    westSpan.forEach((px, i) => {
+      const py = i % 2 === 0 ? -128 : -224;
+      room.platforms.push({ x: px, y: py, w: 195 });
+    });
+    eastSpan.forEach((px, i) => {
+      const py = i % 2 === 0 ? -128 : -224;
+      room.platforms.push({ x: px, y: py, w: 195 });
+    });
+    // Populate expanded exploration wings with rich environmental props
+    room.props.push(
+      { id: `${room.id}_wx_urn1`, kind: 'urn', x: room.left + 160, y: 0 },
+      { id: `${room.id}_wx_cnd1`, kind: 'candelabra', x: room.left + 490, y: 0 },
+      { id: `${room.id}_wx_cr1`, kind: 'crate', x: room.left + 1040, y: 0 },
+      { id: `${room.id}_wx_rel1`, kind: 'reliquary', x: room.left + 1620, y: 0 },
+      { id: `${room.id}_ex_rel1`, kind: 'reliquary', x: room.right - 1620, y: 0 },
+      { id: `${room.id}_ex_cr1`, kind: 'crate', x: room.right - 1040, y: 0 },
+      { id: `${room.id}_ex_cnd1`, kind: 'candelabra', x: room.right - 490, y: 0 },
+      { id: `${room.id}_ex_urn1`, kind: 'urn', x: room.right - 160, y: 0 }
+    );
+    // Add flanking patrol enemies so the 3x longer corridors stay tense and rewarding
+    room.enemies.push(
+      { id: `${room.id}_wx_e1`, kind: tier >= 4 ? 'sentinel_knight' : 'penitent_guard', x: room.left + 640, y: 0, patrolSpan: 220, tier },
+      { id: `${room.id}_wx_e2`, kind: 'acolyte', x: room.left + 1460, y: 0, patrolSpan: 190, tier },
+      { id: `${room.id}_ex_e1`, kind: tier >= 3 ? 'crypt_hound' : 'acolyte', x: room.right - 1460, y: 0, patrolSpan: 210, tier },
+      { id: `${room.id}_ex_e2`, kind: tier >= 4 ? 'sentinel_knight' : 'penitent_guard', x: room.right - 640, y: 0, patrolSpan: 220, tier },
+      { id: `${room.id}_wx_wisp`, kind: 'cinder_wisp', x: room.left + 1180, y: -265, patrolSpan: 180, tier }
+    );
   }
 
   // Inject curated crawl-required passages (collapsed arches, under-bridge tunnels, rubble gaps)
@@ -1811,11 +1915,178 @@ for (const room of WORLD_ROOMS) {
     const orig = ORIG_BOUNDS.get(ex.toRoomId);
     if (!target || !orig) continue;
     if (ex.side === 'right' && ex.spawnX <= orig.left + 180) {
-      ex.spawnX = target.left + 105;
+      ex.spawnX = target.left + 122;
     } else if (ex.side === 'left' && ex.spawnX >= orig.right - 180) {
-      ex.spawnX = target.right - 105;
+      ex.spawnX = target.right - 122;
     }
   }
+}
+
+// ==================== BOSS SPACING: 18 DEDICATED EXPLORATION BUFFER CORRIDORS ====================
+interface BossBufferSpec {
+  id: string;
+  aId: string;
+  bId: string;
+  name: string;
+  checkpointEn: string;
+  checkpointAr: string;
+  crawlStyle?: 'arch' | 'bridge' | 'rubble';
+}
+
+const BOSS_BUFFER_SPECS: BossBufferSpec[] = [
+  // Tier 1: Ashen Courtyard
+  { id: 'buf_cb1_cb2', aId: 'courtyard_b1', bId: 'courtyard_b2', name: 'Ashfall Rampart', checkpointEn: 'Rampart Brazier', checkpointAr: 'موقد المتراس', crawlStyle: 'arch' },
+  { id: 'buf_cb4_cb5', aId: 'courtyard_b4', bId: 'courtyard_b5', name: 'Pilgrim Boneyard', checkpointEn: 'Boneyard Cairn', checkpointAr: 'رجم المقبرة', crawlStyle: 'rubble' },
+  { id: 'buf_cb3_cb5', aId: 'courtyard_b3', bId: 'courtyard_b5', name: 'Belfry Ascent', checkpointEn: 'Belfry Landing', checkpointAr: 'منصة برج الجرس', crawlStyle: 'bridge' },
+  // Tier 2: Bee Catacombs
+  { id: 'buf_crb1_crb2', aId: 'crypt_b1', bId: 'crypt_b2', name: 'Marrow Causeway', checkpointEn: 'Tallow Vigil', checkpointAr: 'مراقب الشحم', crawlStyle: 'arch' },
+  { id: 'buf_crb3_crb5', aId: 'crypt_b3', bId: 'crypt_b5', name: 'Waxen Shaft', checkpointEn: 'Comb Threshold', checkpointAr: 'عتبة الشمع', crawlStyle: 'rubble' },
+  { id: 'buf_crb4_crb5', aId: 'crypt_b4', bId: 'crypt_b5', name: 'Lantern Colonnade', checkpointEn: 'Moth Lantern', checkpointAr: 'فانوس العث', crawlStyle: 'bridge' },
+  // Tier 3: Frostveil Sanctum
+  { id: 'buf_frb1_frb2', aId: 'frost_b1', bId: 'frost_b2', name: 'Rimewind Cloister', checkpointEn: 'Rime Cairn', checkpointAr: 'رجم الصقيع', crawlStyle: 'arch' },
+  { id: 'buf_frb3_frb5', aId: 'frost_b3', bId: 'frost_b5', name: 'Glacial Stair', checkpointEn: 'Icicle Landing', checkpointAr: 'درج الجليد', crawlStyle: 'bridge' },
+  { id: 'buf_frb4_frb5', aId: 'frost_b4', bId: 'frost_b5', name: 'Shattered Chorus Hall', checkpointEn: 'Choir Hearth', checkpointAr: 'موقد الجوقة', crawlStyle: 'rubble' },
+  // Tier 4: Gilded Foundry
+  { id: 'buf_fob1_fob2', aId: 'foundry_b1', bId: 'foundry_b2', name: 'Slag Conveyor Span', checkpointEn: 'Boiler Valve', checkpointAr: 'صمام المرجل', crawlStyle: 'bridge' },
+  { id: 'buf_fob3_fob5', aId: 'foundry_b3', bId: 'foundry_b5', name: 'Cinder Pipeline', checkpointEn: 'Steam Vent', checkpointAr: 'منفذ البخار', crawlStyle: 'rubble' },
+  { id: 'buf_fob4_fob5', aId: 'foundry_b4', bId: 'foundry_b5', name: 'Imperial Anvil Walk', checkpointEn: 'Foundry Anvil', checkpointAr: 'سندان المسبك', crawlStyle: 'arch' },
+  // Tier 5: Abyssal Reliquary
+  { id: 'buf_abb1_abb2', aId: 'abyss_b1', bId: 'abyss_b2', name: 'Briar Cloister', checkpointEn: 'Thorn Altar', checkpointAr: 'مذبح الشوك', crawlStyle: 'rubble' },
+  { id: 'buf_abb3_abb5', aId: 'abyss_b3', bId: 'abyss_b5', name: 'Void Gallery', checkpointEn: 'Umbral Beacon', checkpointAr: 'منارة الظلال', crawlStyle: 'arch' },
+  { id: 'buf_abb4_abb5', aId: 'abyss_b4', bId: 'abyss_b5', name: 'Reliquary Bridge', checkpointEn: 'Seal Watch', checkpointAr: 'حراسة الختم', crawlStyle: 'bridge' },
+  // Tier 6: Crown of Ash
+  { id: 'buf_cwb1_cwb2', aId: 'crown_b1', bId: 'crown_b2', name: 'Oathkeepers Causeway', checkpointEn: 'Gilded Cairn', checkpointAr: 'رجم المذهب', crawlStyle: 'arch' },
+  { id: 'buf_cwb3_cwb4', aId: 'crown_b3', bId: 'crown_b4', name: 'Wyrmbone Terrace', checkpointEn: 'Ash Terrace', checkpointAr: 'شرفة الرماد', crawlStyle: 'rubble' },
+  { id: 'buf_cwb4_cwb5', aId: 'crown_b4', bId: 'crown_b5', name: 'First Flame Approach', checkpointEn: 'Zenith Vigil', checkpointAr: 'مراقب الذروة', crawlStyle: 'bridge' },
+];
+
+const BUFFER_HALF_W = 2400; // 4,800px expansive ruin corridors between every boss pair
+const BUFFER_RESOURCE_BY_TIER: Record<BossTierId, ResourceKey> = {
+  1: 'ironShards',
+  2: 'boneShards',
+  3: 'ironShards',
+  4: 'cinderRelics',
+  5: 'boneShards',
+  6: 'shrineOfferings',
+};
+
+for (let i = 0; i < BOSS_BUFFER_SPECS.length; i++) {
+  const spec = BOSS_BUFFER_SPECS[i];
+  const roomA = ROOM_MAP.get(spec.aId);
+  const roomB = ROOM_MAP.get(spec.bId);
+  if (!roomA || !roomB) continue;
+
+  const exAB = roomA.exits.find((e) => e.toRoomId === roomB.id);
+  const exBA = roomB.exits.find((e) => e.toRoomId === roomA.id);
+  if (!exAB && !exBA) continue;
+
+  const tier = roomA.regionTier;
+  const theme = roomA.theme;
+  const left = -BUFFER_HALF_W;
+  const right = BUFFER_HALF_W;
+  const returnToAX = roomA.left + 125;
+  const returnToBX = roomB.right - 125;
+
+  // Choose clean return spawn coords in each boss room (match ground or balcony platform)
+  const spawnInA = exBA ? { x: exBA.spawnX, y: exBA.spawnY } : { x: returnToAX, y: 0 };
+  const spawnInB = exAB ? { x: exAB.spawnX, y: exAB.spawnY } : { x: returnToBX, y: 0 };
+
+  // Build connecting exits inside the new buffer corridor
+  const bufExits: RoomExitDef[] = [
+    doorExit(`${spec.id}_to_a`, 'left', left, right, roomA.id, spawnInA.x, spawnInA.y),
+    doorExit(`${spec.id}_to_b`, 'right', left, right, roomB.id, spawnInB.x, spawnInB.y),
+  ];
+
+  // Redirect original boss-room exits to route cleanly through the buffer corridor
+  if (exAB) {
+    exAB.toRoomId = spec.id;
+    exAB.spawnX = left + 122;
+    exAB.spawnY = 0;
+  }
+  if (exBA) {
+    exBA.toRoomId = spec.id;
+    exBA.spawnX = right - 122;
+    exBA.spawnY = 0;
+  }
+
+  const bufferRoom: RoomDef = {
+    id: spec.id,
+    regionTier: tier,
+    theme,
+    name: spec.name,
+    mapX: Math.round((roomA.mapX + roomB.mapX) * 0.5),
+    mapY: Math.round((roomA.mapY + roomB.mapY) * 0.5),
+    left,
+    right,
+    groundY: 0,
+    ceilY: -440,
+    checkpointX: 0,
+    checkpointLabelEn: spec.checkpointEn,
+    checkpointLabelAr: spec.checkpointAr,
+    platforms: [
+      { x: -2060, y: -124, w: 200 },
+      { x: -1620, y: -214, w: 220 },
+      { x: -1160, y: -130, w: 210 },
+      { x: -640, y: -222, w: 220 },
+      { x: -140, y: -128, w: 280 },
+      { x: 420, y: -222, w: 220 },
+      { x: 960, y: -130, w: 210 },
+      { x: 1420, y: -214, w: 220 },
+      { x: 1860, y: -124, w: 200 },
+    ],
+    slopes: [
+      { id: `${spec.id}_sl1`, x1: -1020, y1: 0, x2: -820, y2: -46, kind: 'ramp' },
+      { id: `${spec.id}_sl2`, x1: -820, y1: -46, x2: -480, y2: -46, kind: 'terrace' },
+      { id: `${spec.id}_sl3`, x1: -480, y1: -46, x2: -280, y2: 0, kind: 'ramp' },
+    ],
+    exits: bufExits,
+    enemies: [
+      { id: `${spec.id}_e1`, kind: tier >= 4 ? 'sentinel_knight' : 'penitent_guard', x: -1580, y: 0, patrolSpan: 240, tier },
+      { id: `${spec.id}_e2`, kind: 'acolyte', x: -920, y: 0, patrolSpan: 220, tier },
+      { id: `${spec.id}_e3`, kind: 'cinder_wisp', x: -460, y: -270, patrolSpan: 200, tier },
+      { id: `${spec.id}_e4`, kind: tier >= 3 ? 'crypt_hound' : 'penitent_guard', x: 760, y: 0, patrolSpan: 260, tier },
+      { id: `${spec.id}_e5`, kind: tier >= 2 ? 'sentinel_knight' : 'acolyte', x: 1580, y: 0, patrolSpan: 240, tier },
+    ],
+    props: [
+      { id: `${spec.id}_p1`, kind: 'urn', x: -2180, y: 0 },
+      { id: `${spec.id}_p2`, kind: 'candelabra', x: -1820, y: 0 },
+      { id: `${spec.id}_p3`, kind: 'reliquary', x: -1240, y: 0 },
+      { id: `${spec.id}_p4`, kind: 'crate', x: -720, y: -46 },
+      { id: `${spec.id}_p5`, kind: 'candelabra', x: -210, y: 0 },
+      { id: `${spec.id}_p6`, kind: 'candelabra', x: 210, y: 0 },
+      { id: `${spec.id}_p7`, kind: 'reliquary', x: 720, y: 0 },
+      { id: `${spec.id}_p8`, kind: 'crate', x: 1240, y: 0 },
+      { id: `${spec.id}_p9`, kind: 'candelabra', x: 1820, y: 0 },
+      { id: `${spec.id}_p10`, kind: 'urn', x: 2180, y: 0 },
+    ],
+    breakableWalls: [],
+    resources: [
+      {
+        id: `res_${spec.id}_cache`,
+        kind: i % 2 === 0 ? BUFFER_RESOURCE_BY_TIER[tier] : 'ash_cache',
+        amount: i % 2 === 0 ? 1 : 220 + tier * 95,
+        x: i % 2 === 0 ? -1510 : 1530,
+        y: -254,
+      },
+    ],
+    loreNotes: [],
+    levers: [],
+    crawlArches: spec.crawlStyle
+      ? [
+          {
+            id: `ca_${spec.id}`,
+            x: i % 2 === 0 ? -1290 : 1140,
+            w: 185,
+            bottomY: -35,
+            topY: -188,
+            style: spec.crawlStyle,
+          },
+        ]
+      : undefined,
+  };
+
+  WORLD_ROOMS.push(bufferRoom);
+  ROOM_MAP.set(bufferRoom.id, bufferRoom);
 }
 
 export function getRoomById(id: string): RoomDef {

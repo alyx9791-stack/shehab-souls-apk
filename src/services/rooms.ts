@@ -144,6 +144,12 @@ export interface BossHitMessage {
   ts?: number;
 }
 
+export interface RoomWorldState {
+  openedDoors: string[];
+  openedShortcuts: string[];
+  unlockedKeys: string[];
+}
+
 export interface LocalSyncPayload {
   name: string;
   skin: string;
@@ -382,6 +388,11 @@ class RoomsService {
   private closedNotice = false;
   private peersMap = new Map<string, PeerPlayerState>();
   private latestBoss: BossSyncState | null = null;
+  private latestWorldState: RoomWorldState = {
+    openedDoors: [],
+    openedShortcuts: [],
+    unlockedKeys: [],
+  };
   private lastEvent: RoomEventNotice | null = null;
   private eventSeq = 0;
 
@@ -390,6 +401,7 @@ class RoomsService {
   private bossStateListeners = new Set<(boss: BossSyncState | null) => void>();
   private bossEventListeners = new Set<(ev: BossEventMessage) => void>();
   private bossHitListeners = new Set<(hit: BossHitMessage) => void>();
+  private worldStateListeners = new Set<(world: RoomWorldState) => void>();
 
   private initialized = false;
   private inFlight = false;
@@ -570,11 +582,61 @@ class RoomsService {
     };
   }
 
+  public getLatestWorldState(): RoomWorldState {
+    return {
+      openedDoors: [...this.latestWorldState.openedDoors],
+      openedShortcuts: [...this.latestWorldState.openedShortcuts],
+      unlockedKeys: [...this.latestWorldState.unlockedKeys],
+    };
+  }
+
   public subscribeBossHit(listener: (hit: BossHitMessage) => void): () => void {
     this.bossHitListeners.add(listener);
     return () => {
       this.bossHitListeners.delete(listener);
     };
+  }
+
+  public subscribeWorldState(listener: (world: RoomWorldState) => void): () => void {
+    this.worldStateListeners.add(listener);
+    if (
+      this.latestWorldState.openedDoors.length > 0 ||
+      this.latestWorldState.openedShortcuts.length > 0 ||
+      this.latestWorldState.unlockedKeys.length > 0
+    ) {
+      listener(this.getLatestWorldState());
+    }
+    return () => {
+      this.worldStateListeners.delete(listener);
+    };
+  }
+
+  private mergeAndEmitWorldState(raw?: Partial<RoomWorldState> | null): void {
+    if (!raw || typeof raw !== 'object') return;
+    let changed = false;
+    const mergeList = (dest: string[], src?: unknown) => {
+      if (!Array.isArray(src)) return;
+      const seen = new Set(dest);
+      for (const item of src) {
+        if (typeof item === 'string' && item.length > 0 && !seen.has(item)) {
+          dest.push(item);
+          seen.add(item);
+          changed = true;
+        }
+      }
+    };
+    mergeList(this.latestWorldState.openedDoors, raw.openedDoors);
+    mergeList(this.latestWorldState.openedShortcuts, raw.openedShortcuts);
+    mergeList(this.latestWorldState.unlockedKeys, raw.unlockedKeys);
+    if (!changed) return;
+    const snap = this.getLatestWorldState();
+    for (const listener of this.worldStateListeners) {
+      try {
+        listener(snap);
+      } catch {
+        // Keep other listeners safe
+      }
+    }
   }
 
   private emit(): void {
@@ -646,7 +708,7 @@ class RoomsService {
         playerId: p.playerId,
         role: p.role === 'host' ? 'host' : 'guest',
         name: typeof p.name === 'string' && p.name ? p.name : p.role === 'host' ? 'Host' : 'Knight',
-        skin: typeof p.skin === 'string' && p.skin ? p.skin : 'ash_knight',
+        skin: typeof p.skin === 'string' && p.skin ? p.skin : 'eclipse_knight',
         roomId: typeof p.roomId === 'string' && p.roomId ? p.roomId : 'courtyard_shrine',
         x: typeof p.x === 'number' && Number.isFinite(p.x) ? p.x : 220,
         y: typeof p.y === 'number' && Number.isFinite(p.y) ? p.y : 440,
@@ -685,6 +747,11 @@ class RoomsService {
       this.disconnectEventStream();
       this.peersMap.clear();
       this.latestBoss = null;
+      this.latestWorldState = {
+        openedDoors: [],
+        openedShortcuts: [],
+        unlockedKeys: [],
+      };
       this.emitPeers();
       this.emitBossState(null);
     }
@@ -745,6 +812,7 @@ class RoomsService {
             maxPeers?: number;
             hostRoomId?: string | null;
             boss?: BossSyncState | null;
+            worldState?: Partial<RoomWorldState> | null;
             peers?: PeerPlayerState[];
             reason?: string;
             actorId?: string;
@@ -764,6 +832,9 @@ class RoomsService {
             this.applyPeersFromServer(data.peers);
             if (this.room.role === 'guest' && data.boss) {
               this.emitBossState(data.boss);
+            }
+            if (data.worldState) {
+              this.mergeAndEmitWorldState(data.worldState);
             }
             this.connection = 'online';
 
@@ -845,6 +916,16 @@ class RoomsService {
           if (!hit || !hit.hitId || !hit.bossId) return;
           if (hit.attackerId && hit.attackerId === this.playerId) return;
           this.emitBossHit(hit);
+        } catch {
+          // Ignore malformed frames
+        }
+      });
+
+      es.addEventListener('world:sync', (ev) => {
+        try {
+          if (!this.room || this.room.code !== code) return;
+          const world = JSON.parse((ev as MessageEvent).data) as Partial<RoomWorldState>;
+          this.mergeAndEmitWorldState(world);
         } catch {
           // Ignore malformed frames
         }
@@ -1064,6 +1145,46 @@ class RoomsService {
       });
   }
 
+  /** Syncs unlocked doors, shortcut levers, and keys across co-op partners. */
+  public sendWorldUnlock(delta: Partial<RoomWorldState>): void {
+    const room = this.room;
+    if (!room || room.mode !== 'online') return;
+    const cfg = getConfig();
+    if (!cfg.configured || cfg.provider !== 'builtin' || !isBrowserOnline()) return;
+
+    const payload: Partial<RoomWorldState> = {};
+    if (delta.openedDoors && delta.openedDoors.length > 0) payload.openedDoors = delta.openedDoors;
+    if (delta.openedShortcuts && delta.openedShortcuts.length > 0) payload.openedShortcuts = delta.openedShortcuts;
+    if (delta.unlockedKeys && delta.unlockedKeys.length > 0) payload.unlockedKeys = delta.unlockedKeys;
+    if (!payload.openedDoors && !payload.openedShortcuts && !payload.unlockedKeys) return;
+
+    this.mergeAndEmitWorldState(payload);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+    void fetch(this.endpoint(`/rooms/${encodeURIComponent(room.code)}/world`), {
+      method: 'POST',
+      headers: this.buildHeaders(),
+      body: JSON.stringify({
+        playerId: this.playerId,
+        ...payload,
+      }),
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { worldState?: Partial<RoomWorldState> } | null) => {
+        if (body?.worldState) {
+          this.mergeAndEmitWorldState(body.worldState);
+        }
+      })
+      .catch(() => {
+        // Non-blocking best-effort sync
+      })
+      .finally(() => {
+        window.clearTimeout(timeoutId);
+      });
+  }
+
   public async createRoom(meta?: { name?: string; skin?: string; roomId?: string }): Promise<RoomActionResult> {
     if (this.inFlight && this.room) {
       return { ok: true, room: { ...this.room } };
@@ -1118,7 +1239,7 @@ class RoomsService {
                 code,
                 hostId: this.playerId,
                 name: meta?.name ?? 'Host',
-                skin: meta?.skin ?? 'ash_knight',
+                skin: meta?.skin ?? 'eclipse_knight',
                 roomId: meta?.roomId,
               }),
             });
@@ -1252,7 +1373,7 @@ class RoomsService {
           body: JSON.stringify({
             playerId: this.playerId,
             name: meta?.name ?? 'Knight',
-            skin: meta?.skin ?? 'ash_knight',
+            skin: meta?.skin ?? 'eclipse_knight',
           }),
         }
       );

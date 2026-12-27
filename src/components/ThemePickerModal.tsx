@@ -22,7 +22,7 @@ export function ThemePickerModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 backdrop-blur-sm p-3 sm:p-4 select-none"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/82 backdrop-blur-sm p-3 sm:p-4 select-none"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -36,7 +36,9 @@ export function ThemePickerModal({
           <div className="flex items-center gap-2 min-w-0">
             <Palette className="h-4 w-4 text-[var(--theme-accent-bright)] shrink-0" />
             <h2 className="font-display text-sm sm:text-base font-semibold tracking-wider text-[#f5efe4] truncate">
-              {lang === 'ar' ? 'ثيمات القلعة (12 ثيم)' : 'Citadel Color Themes (12)'}
+              {lang === 'ar'
+                ? `ثيمات القلعة (${UI_THEMES.length} ثيماً)`
+                : `Citadel Color Themes (${UI_THEMES.length})`}
             </h2>
           </div>
           <button

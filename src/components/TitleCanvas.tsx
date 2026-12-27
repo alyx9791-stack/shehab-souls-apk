@@ -21,10 +21,10 @@ interface TitleCanvasProps {
 }
 
 /**
- * Live procedural dark-fantasy key art scene for the Cinderfall title screen:
- * towering gothic ruins, eclipsed ash moon, volumetric light shafts, hanging chains,
- * lone knight silhouette with wind-driven cloak & glowing planted blade,
- * rim lighting, flickering braziers, drifting mist, and rising embers.
+ * Live procedural dark-fantasy key art scene for the Shehab Souls title screen:
+ * towering gothic ruins, eclipsed slate moon, volumetric light shafts, hanging chains,
+ * resting Eclipse Knight in weathered steel plate & tattered dark-blue cloak beside a cyan bonfire
+ * with cracked cyan-veined greatsword, rim lighting, drifting mist, and rising embers.
  */
 export function TitleCanvas({ className = '', graphicsQuality = 'medium', uiTheme }: TitleCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -375,136 +375,299 @@ export function TitleCanvas({ className = '', graphicsQuality = 'medium', uiThem
         ctx.fill();
       }
 
-      // 9. Lone Knight Hero Silhouette (planted glowing greatsword + flowing wind cloak + rim light)
-      const kx = cliffCenter + (isLandscape ? -14 : 0);
-      const ky = cliffTopY - 3;
-      const kScale = Math.min(1.28, Math.max(0.84, height / 640));
+      // 9. Resting Shehab Eclipse Knight + Cyan Bonfire + Cracked Cyan Greatsword
+      const kx = cliffCenter + (isLandscape ? -18 : -10);
+      const ky = cliffTopY - 2;
+      const kScale = Math.min(1.24, Math.max(0.82, height / 640));
 
       ctx.save();
       ctx.translate(kx, ky);
       ctx.scale(kScale, kScale);
 
-      // Ground contact AO
-      ctx.fillStyle = 'rgba(0,0,0,0.68)';
+      // Ground contact AO beneath knight and bonfire
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
       ctx.beginPath();
-      ctx.ellipse(0, 2, 34, 7, 0, 0, Math.PI * 2);
+      ctx.ellipse(-6, 3, 44, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(58, 4, 30, 6.5, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Backlit warm silhouette halo
-      const kHalo = ctx.createRadialGradient(0, -56, 6, 0, -56, 92);
-      kHalo.addColorStop(0, 'rgba(255, 192, 108, 0.24)');
-      kHalo.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = kHalo;
+      // Cyan bonfire bounce glow washing across the knight & stone terrace
+      const bonfireX = 56;
+      const bonfireY = 2;
+      const firePulse = 1 + Math.sin(time * 8.4) * 0.08 + Math.cos(time * 14.2) * 0.04;
+      const bfGlow = ctx.createRadialGradient(bonfireX, bonfireY - 18, 4, bonfireX - 18, bonfireY - 26, 128);
+      bfGlow.addColorStop(0, 'rgba(125, 211, 252, 0.44)');
+      bfGlow.addColorStop(0.32, 'rgba(56, 189, 248, 0.22)');
+      bfGlow.addColorStop(0.68, 'rgba(30, 64, 175, 0.09)');
+      bfGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = bfGlow;
       ctx.beginPath();
-      ctx.arc(0, -56, 92, 0, Math.PI * 2);
+      ctx.arc(bonfireX - 12, bonfireY - 24, 128, 0, Math.PI * 2);
       ctx.fill();
 
-      // Billowing layered cloak sweeping right in wind
-      const w1 = Math.sin(time * 2.6) * 8;
-      const w2 = Math.cos(time * 3.4 + 0.9) * 11;
-      const w3 = Math.sin(time * 4.1 + 1.8) * 14;
-      const cloakGrad = ctx.createLinearGradient(-10, -76, 118, -8);
-      cloakGrad.addColorStop(0, pal.cloakStops[0]);
-      cloakGrad.addColorStop(0.65, pal.cloakStops[1]);
-      cloakGrad.addColorStop(1, pal.cloakStops[2]);
+      // Tattered dark-blue cloak cascading behind resting knight in the breeze
+      const w1 = Math.sin(time * 2.5) * 6;
+      const w2 = Math.cos(time * 3.3 + 0.8) * 9;
+      const w3 = Math.sin(time * 4.1 + 1.6) * 11;
+      const cloakGrad = ctx.createLinearGradient(-4, -64, -92, 2);
+      cloakGrad.addColorStop(0, '#1c3b63');
+      cloakGrad.addColorStop(0.55, '#102442');
+      cloakGrad.addColorStop(1, '#08111f');
       ctx.fillStyle = cloakGrad;
       ctx.beginPath();
-      ctx.moveTo(-4, -76);
-      ctx.bezierCurveTo(34, -84 + w1, 76, -68 + w2, 116, -54 + w3);
-      ctx.lineTo(96, -34 + w2 * 0.9);
-      ctx.lineTo(108, -16 + w3 * 0.7);
-      ctx.lineTo(66, -12 + w2 * 0.5);
-      ctx.lineTo(38, -2 + w1 * 0.3);
-      ctx.lineTo(-10, -14);
+      ctx.moveTo(-4, -60);
+      ctx.bezierCurveTo(-34, -64 + w1, -68, -46 + w2, -96, -24 + w3);
+      ctx.lineTo(-82, -10 + w2 * 0.8);
+      ctx.lineTo(-92, 2 + w3 * 0.5);
+      ctx.lineTo(-56, 1);
+      ctx.lineTo(-30, 4);
+      ctx.lineTo(-10, -6);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = pal.cloakRim;
+      ctx.strokeStyle = '#05080f';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Subtle cyan rim highlight along cloak fold
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.5)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-4, -60);
+      ctx.bezierCurveTo(-34, -64 + w1, -68, -46 + w2, -94, -24 + w3);
+      ctx.stroke();
+
+      // Kneeling / resting armored legs (left knee down on stone, right knee bent upward)
+      ctx.fillStyle = '#252f3d';
+      ctx.strokeStyle = '#070a10';
+      ctx.lineWidth = 1.5;
+      // Back knee resting on stone terrace
+      ctx.beginPath();
+      ctx.moveTo(-14, -22);
+      ctx.lineTo(-24, -4);
+      ctx.lineTo(-34, 0);
+      ctx.lineTo(-16, 2);
+      ctx.lineTo(-5, -14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Forward bent knee & sabaton planted toward bonfire
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.moveTo(-2, -24);
+      ctx.lineTo(14, -20);
+      ctx.lineTo(17, 1);
+      ctx.lineTo(6, 2);
+      ctx.lineTo(5, -13);
+      ctx.lineTo(-4, -14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Knee-cop highlight catching bonfire cyan light
+      ctx.fillStyle = '#64748b';
+      ctx.beginPath();
+      ctx.ellipse(13, -18, 4.5, 4.0, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Weathered steel cuirass & layered tassets (leaning slightly forward toward fire)
+      const chestGrad = ctx.createLinearGradient(-14, -60, 14, -18);
+      chestGrad.addColorStop(0, '#475569');
+      chestGrad.addColorStop(0.55, '#2b3647');
+      chestGrad.addColorStop(1, '#141b26');
+      ctx.fillStyle = chestGrad;
+      ctx.strokeStyle = '#06090f';
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.moveTo(-13, -58);
+      ctx.lineTo(11, -56);
+      ctx.lineTo(8, -18);
+      ctx.lineTo(-14, -20);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Facing cyan rim light along chest plate
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.65)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(10.5, -55);
+      ctx.lineTo(7.5, -20);
+      ctx.stroke();
+
+      // Tattered dark-blue scarf / mantle draping over steel pauldrons
+      ctx.fillStyle = '#173256';
+      ctx.strokeStyle = '#05080f';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-16, -57);
+      ctx.quadraticCurveTo(0, -64, 14, -55);
+      ctx.lineTo(11, -43);
+      ctx.quadraticCurveTo(-2, -47, -15, -44);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Armored shoulder pauldron & resting arm braced on raised knee
+      ctx.fillStyle = '#3b4a5e';
+      ctx.beginPath();
+      ctx.ellipse(-2, -52, 8.5, 6.5, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 5.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(2, -48);
+      ctx.lineTo(9, -34);
+      ctx.lineTo(14, -22);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.52)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(5, -46);
+      ctx.lineTo(11, -33);
+      ctx.stroke();
+
+      // Iconic ridged visor helm tilted thoughtfully toward the fire
+      ctx.save();
+      ctx.translate(2, -60);
+      ctx.rotate(0.14);
+      // Neck cowl
+      ctx.fillStyle = '#122847';
+      ctx.beginPath();
+      ctx.moveTo(-12, 4);
+      ctx.quadraticCurveTo(0, -3, 12, 4);
+      ctx.lineTo(10, 10);
+      ctx.lineTo(-10, 10);
+      ctx.closePath();
+      ctx.fill();
+      // Ridged steel helm dome
+      const helmGrad = ctx.createLinearGradient(-12, -26, 12, 2);
+      helmGrad.addColorStop(0, '#5a6b80');
+      helmGrad.addColorStop(0.55, '#334155');
+      helmGrad.addColorStop(1, '#1a2332');
+      ctx.fillStyle = helmGrad;
+      ctx.strokeStyle = '#06090f';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-12, 3);
+      ctx.lineTo(-13, -12);
+      ctx.quadraticCurveTo(-11, -24, 0, -27);
+      ctx.quadraticCurveTo(11, -24, 13, -12);
+      ctx.lineTo(12, 3);
+      ctx.quadraticCurveTo(0, 6, -12, 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Central ridge crest
+      ctx.fillStyle = '#64748b';
+      ctx.beginPath();
+      ctx.moveTo(0, -30);
+      ctx.lineTo(3.5, -18);
+      ctx.lineTo(2, -3);
+      ctx.lineTo(-2, -3);
+      ctx.lineTo(-3.5, -18);
+      ctx.closePath();
+      ctx.fill();
+      // Dark T-visor & subtle glowing cyan eye glint
+      ctx.fillStyle = '#04070d';
+      ctx.fillRect(-7, -11, 16, 2.6);
+      ctx.fillRect(-1.2, -11, 3.2, 9);
+      ctx.fillStyle = '#38bdf8';
+      if (isHigh) {
+        ctx.shadowColor = '#7dd3fc';
+        ctx.shadowBlur = 9;
+      }
+      ctx.fillRect(1, -10.5, 5.5, 1.8);
+      if (isHigh) ctx.shadowBlur = 0;
+      ctx.restore();
+
+      // Planted Cracked Cyan Greatsword tilted slightly in front of the knight
+      ctx.save();
+      ctx.translate(25, 2);
+      ctx.rotate(-0.18);
+      const bladeGrad = ctx.createLinearGradient(0, -86, 0, 2);
+      bladeGrad.addColorStop(0, '#94a3b8');
+      bladeGrad.addColorStop(0.55, '#475569');
+      bladeGrad.addColorStop(0.85, '#1e293b');
+      bladeGrad.addColorStop(1, '#38bdf8');
+      ctx.fillStyle = bladeGrad;
+      ctx.strokeStyle = '#05080f';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.moveTo(-4, -76);
-      ctx.bezierCurveTo(34, -84 + w1, 76, -68 + w2, 116, -54 + w3);
-      ctx.stroke();
-
-      // Armored boots & greaves
-      ctx.fillStyle = pal.armorFill;
-      ctx.beginPath();
-      ctx.roundRect(-14, -30, 10, 30, 2);
-      ctx.roundRect(4, -30, 10, 30, 2);
-      ctx.fill();
-
-      // Broad knight torso & pauldrons
-      ctx.fillStyle = pal.armorFill;
-      ctx.beginPath();
-      ctx.moveTo(-18, -74);
-      ctx.lineTo(18, -74);
-      ctx.lineTo(14, -26);
-      ctx.lineTo(-14, -26);
+      ctx.moveTo(-4.8, -76);
+      ctx.lineTo(4.8, -76);
+      ctx.lineTo(3.6, 3);
+      ctx.lineTo(-3.6, 3);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = pal.armorRim;
+      ctx.stroke();
+
+      // Jagged cyan fracture runes along the greatsword blade
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-1, -64);
+      ctx.lineTo(2.4, -52);
+      ctx.lineTo(-2.1, -38);
+      ctx.lineTo(2.2, -22);
+      ctx.lineTo(-0.5, -8);
+      ctx.stroke();
+
+      // Crossguard & hilt
+      ctx.fillStyle = '#1e293b';
+      ctx.strokeStyle = '#05080f';
       ctx.lineWidth = 1.3;
-      ctx.stroke();
-
-      // Iconic Cinderfall horned / peaked gothic helm
-      ctx.fillStyle = pal.armorFill;
+      ctx.fillRect(-14, -80, 28, 5);
+      ctx.strokeRect(-14, -80, 28, 5);
+      ctx.fillRect(-2.4, -99, 4.8, 19);
+      ctx.fillStyle = '#38bdf8';
       ctx.beginPath();
-      ctx.moveTo(-12, -74);
-      ctx.lineTo(-13, -94);
-      ctx.lineTo(-19, -110);
-      ctx.lineTo(-4, -99);
-      ctx.lineTo(0, -122);
-      ctx.lineTo(5, -99);
-      ctx.lineTo(19, -109);
-      ctx.lineTo(13, -94);
-      ctx.lineTo(12, -74);
-      ctx.closePath();
+      ctx.arc(0, -101, 3.8, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = pal.armorRim;
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
+      ctx.restore();
 
-      // Glowing visor slit
-      ctx.fillStyle = pal.visorFill;
-      if (isHigh) {
-        ctx.shadowColor = pal.visorShadow;
-        ctx.shadowBlur = 10;
-      }
-      ctx.fillRect(-5, -89, 10, 2.2);
-      if (isHigh) ctx.shadowBlur = 0;
-
-      // Planted colossal glowing greatsword in front
-      const sx = -26;
+      // Cyan Bonfire hearth: ringed dark slate stones, ash mound, coiled sword shard, and dual-layer cyan flame
       ctx.save();
-      ctx.translate(sx, 0);
-      ctx.rotate(0.06);
-      const bladeGrad = ctx.createLinearGradient(0, -100, 0, 0);
-      bladeGrad.addColorStop(0, pal.bladeStops[0]);
-      bladeGrad.addColorStop(0.5, pal.bladeStops[1]);
-      bladeGrad.addColorStop(0.85, pal.bladeStops[2]);
-      bladeGrad.addColorStop(1, pal.bladeStops[3]);
-      ctx.fillStyle = bladeGrad;
+      ctx.translate(bonfireX, bonfireY);
+      // Stone ring & ash mound
+      ctx.fillStyle = '#0c131f';
       ctx.beginPath();
-      ctx.moveTo(-4, -82);
-      ctx.lineTo(4, -82);
-      ctx.lineTo(3, 4);
-      ctx.lineTo(-3, 4);
+      ctx.ellipse(0, 1, 22, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      const hearthStones = [-18, -11, -4, 4, 11, 18];
+      hearthStones.forEach((sxOff, idx) => {
+        ctx.fillStyle = idx % 2 === 0 ? '#1e293b' : '#334155';
+        ctx.beginPath();
+        ctx.ellipse(sxOff, idx % 2 === 0 ? 2 : 0.5, 5.5, 3.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      // Coiled fractured iron shard in fire
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(2, -1);
+      ctx.quadraticCurveTo(5, -16, -2, -29);
+      ctx.stroke();
+
+      // Animated outer & inner cyan-cobalt flames
+      const fH = (26 + Math.sin(time * 11) * 4.5) * firePulse;
+      const fW = 12 + Math.cos(time * 9.5) * 2;
+      const fSw = Math.sin(time * 7.2) * 3.5;
+      ctx.fillStyle = pal.flameOuter;
+      ctx.beginPath();
+      ctx.moveTo(-fW, -1);
+      ctx.quadraticCurveTo(-fW * 0.45, -fH * 0.68, fSw, -fH);
+      ctx.quadraticCurveTo(fW * 0.45, -fH * 0.62, fW, -1);
       ctx.closePath();
       ctx.fill();
-      // Crossguard & pommel
-      ctx.fillStyle = '#2e231c';
-      ctx.fillRect(-15, -86, 30, 5);
-      ctx.fillRect(-2.5, -106, 5, 20);
+
       ctx.fillStyle = pal.flameInner;
       ctx.beginPath();
-      ctx.arc(0, -108, 4.2, 0, Math.PI * 2);
-      ctx.fill();
-      // Warm blade glow at hilt/tip
-      const bGlow = ctx.createRadialGradient(0, -2, 2, 0, -2, 28);
-      bGlow.addColorStop(0, pal.bladeGlow);
-      bGlow.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = bGlow;
-      ctx.beginPath();
-      ctx.arc(0, -2, 28, 0, Math.PI * 2);
+      ctx.moveTo(-fW * 0.52, -1);
+      ctx.quadraticCurveTo(fSw * 0.4, -fH * 0.7, fW * 0.52, -1);
+      ctx.closePath();
       ctx.fill();
       ctx.restore();
 

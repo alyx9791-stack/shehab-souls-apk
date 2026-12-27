@@ -4,6 +4,7 @@ import { BOSSES } from '../game/bosses';
 import { getUiThemeById } from '../game/themes';
 import { WORLD_ROOMS } from '../game/world';
 import { ArenaThemeId, GraphicsQualityId, LanguageCode, SaveData } from '../game/types';
+import { APP_VERSION } from '../game/uiConstants';
 import { getMenuStrings } from '../i18n/menuTranslations';
 import {
   getBossLocalized,
@@ -237,7 +238,7 @@ export function CodexModal({ isOpen, save, lang, onClose }: CodexModalProps) {
   const unlockedLore = save.readLore || [];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 select-none">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 select-none">
       <div className="flex flex-col h-[90dvh] max-h-[92dvh] w-[94vw] max-w-4xl rounded-lg border border-[var(--theme-border-strong)] bg-[#120f0c] shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between gap-2 border-b border-[#3a3229] bg-[#1a1512] px-4 py-3 shrink-0">
@@ -457,7 +458,7 @@ export function TitleSettingsModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-4 select-none">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-4 select-none">
       <div className="flex flex-col w-[92vw] max-w-md rounded-lg border border-[var(--theme-border-strong)] bg-[#120f0c] shadow-2xl overflow-hidden max-h-[92dvh]">
         <div className="flex items-center justify-between border-b border-[#3a3229] bg-[#1a1512] px-5 py-3.5 shrink-0">
           <h2 className="text-base font-bold text-[#fef3c7]">{u.settings}</h2>
@@ -583,6 +584,9 @@ export function TitleSettingsModal({
               {isFullscreen ? v.exitFullscreen : v.fullscreen}
             </button>
           </div>
+          <div className="pt-1 text-center text-[11px] font-mono-num text-[#8c8070]">
+            Shehab Souls · v{APP_VERSION}
+          </div>
         </div>
       </div>
     </div>
@@ -600,7 +604,7 @@ export function CreditsModal({ isOpen, lang, onClose }: CreditsModalProps) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-4 select-none">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-4 select-none">
       <div className="flex flex-col w-[90vw] max-w-lg rounded-lg border border-[var(--theme-border-strong)] bg-[#120f0c] shadow-2xl overflow-hidden max-h-[92dvh]">
         <div className="flex items-center justify-between border-b border-[#3a3229] bg-[#1a1512] px-5 py-3.5 shrink-0">
           <h2 className="text-base font-bold text-[#fef3c7]">{m.creditsTitle}</h2>
@@ -615,6 +619,9 @@ export function CreditsModal({ isOpen, lang, onClose }: CreditsModalProps) {
           <p className="text-xs text-[#b8af9f]">{m.creditsCast}</p>
           <p className="text-xs text-[#8c8070] border-t border-[#3a3229] pt-3">{m.creditsEngine}</p>
           <p className="text-xs italic text-[#d4c5b2] bg-[#1a1411] p-3 border border-[#3a3229]">{m.creditsTouchHint}</p>
+          <p className="text-[11px] font-mono-num tracking-wider text-[#9a8c7b]">
+            v{APP_VERSION}
+          </p>
         </div>
       </div>
     </div>

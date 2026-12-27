@@ -15,32 +15,46 @@ class SoundEngine {
 
   public unlock(): void {
     if (typeof window === 'undefined') return;
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    if (!this.ctx) {
-      this.ctx = new AudioCtx();
-      this.createNoiseBuffer();
-    }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => undefined);
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!this.ctx) {
+        this.ctx = new AudioCtx();
+        this.createNoiseBuffer();
+      }
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => undefined);
+      }
+    } catch {
+      // Gracefully ignore restricted Web Audio environments
     }
   }
 
   private createNoiseBuffer(): void {
     if (!this.ctx) return;
-    const sampleRate = this.ctx.sampleRate;
-    const length = sampleRate * 1.5;
-    const buffer = this.ctx.createBuffer(1, length, sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i++) {
-      data[i] = Math.random() * 2 - 1;
+    try {
+      const sampleRate = this.ctx.sampleRate;
+      const length = Math.max(1, Math.floor(sampleRate * 1.5));
+      const buffer = this.ctx.createBuffer(1, length, sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      this.noiseBuffer = buffer;
+    } catch {
+      this.noiseBuffer = null;
     }
-    this.noiseBuffer = buffer;
   }
 
   private ready(): AudioContext | null {
-    if (this.muted || !this.ctx || this.ctx.state !== 'running') return null;
-    return this.ctx;
+    try {
+      if (this.muted || !this.ctx || this.ctx.state !== 'running') return null;
+      return this.ctx;
+    } catch {
+      return null;
+    }
   }
 
   public playSwing(heavy = false): void {

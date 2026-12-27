@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -20,6 +20,27 @@ function normalizeVersionName(raw) {
   return cleaned;
 }
 
+function readExistingVersionCode() {
+  const groovyPath = path.join('android', 'app', 'build.gradle');
+  const ktsPath = path.join('android', 'app', 'build.gradle.kts');
+  for (const filePath of [groovyPath, ktsPath]) {
+    if (!fs.existsSync(filePath)) continue;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    // Match marker-injected default first if present, then literal versionCode
+    const markerMatch = raw.match(/ANDROID_VERSION_CODE['"]?\s*\)\s*\?\:\s*['"](\d+)['"]/);
+    if (markerMatch) {
+      const n = Number.parseInt(markerMatch[1], 10);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    const directMatch = raw.match(/^\s*versionCode\s*=?\s*(\d+)\s*$/m);
+    if (directMatch) {
+      const n = Number.parseInt(directMatch[1], 10);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+  }
+  return 0;
+}
+
 function resolveVersionMeta() {
   const pkgPath = path.resolve('package.json');
   const pkgVersion = fs.existsSync(pkgPath)
@@ -32,23 +53,24 @@ function resolveVersionMeta() {
   const runNumRaw = Number.parseInt(process.env.GITHUB_RUN_NUMBER || '', 10);
   const runNumber = Number.isFinite(runNumRaw) && runNumRaw > 0 ? runNumRaw : 1;
 
+  const existingCode = readExistingVersionCode();
   const envCodeRaw = Number.parseInt(process.env.ANDROID_VERSION_CODE || '', 10);
-  // Guarantee strictly > 1 so versionCode is never stuck at 1
+  const bumpedMinCode = existingCode > 0 ? existingCode + 1 : 4;
   const versionCode =
     Number.isFinite(envCodeRaw) && envCodeRaw > 1
-      ? envCodeRaw
-      : Math.max(2, commitCount + runNumber);
+      ? Math.max(envCodeRaw, existingCode > 0 ? existingCode + 1 : envCodeRaw)
+      : Math.max(bumpedMinCode, commitCount + runNumber);
 
   const envName = normalizeVersionName(process.env.ANDROID_VERSION_NAME || '');
   const gitTag = normalizeVersionName(readSafeGit('git describe --tags --abbrev=0'));
   const pkgFallback =
     pkgVersion && pkgVersion !== '0.0.0' ? normalizeVersionName(pkgVersion) : '';
-  const versionName = envName || gitTag || pkgFallback || `1.0.${commitCount}`;
+  const versionName = envName || pkgFallback || gitTag || '1.0.4';
 
-  return { versionCode, versionName };
+  return { existingCode, versionCode, versionName };
 }
 
-function patchBuildGradle(versionCode, versionName) {
+function patchBuildGradle(existingCode, versionCode, versionName) {
   const groovyPath = path.join('android', 'app', 'build.gradle');
   const ktsPath = path.join('android', 'app', 'build.gradle.kts');
   const safeGroovyName = versionName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
@@ -79,7 +101,9 @@ function patchBuildGradle(versionCode, versionName) {
     }
 
     fs.writeFileSync(groovyPath, gradle, 'utf8');
-    console.log(`[android-config] Synced ${groovyPath}: versionCode=${versionCode}, versionName=${versionName}`);
+    console.log(
+      `[android-config] Synced ${groovyPath}: versionCode ${existingCode || 'unset'} -> ${versionCode}, versionName=${versionName}`
+    );
     return;
   }
 
@@ -108,7 +132,9 @@ function patchBuildGradle(versionCode, versionName) {
     }
 
     fs.writeFileSync(ktsPath, gradleKts, 'utf8');
-    console.log(`[android-config] Synced ${ktsPath}: versionCode=${versionCode}, versionName=${versionName}`);
+    console.log(
+      `[android-config] Synced ${ktsPath}: versionCode ${existingCode || 'unset'} -> ${versionCode}, versionName=${versionName}`
+    );
     return;
   }
 
@@ -144,6 +170,92 @@ function patchStyles() {
     );
     fs.writeFileSync(stylesPath, sxml, 'utf8');
   }
+}
+
+function patchAndroidIcons() {
+  const resRoot = path.join('android', 'app', 'src', 'main', 'res');
+  if (!fs.existsSync(resRoot)) return;
+
+  const fullIcon = path.resolve('public', 'icon.png');
+  const fgIcon = path.resolve('public', 'icon-foreground.png');
+  const bgIcon = path.resolve('public', 'icon-background.png');
+
+  // Remove stale default WebP launcher assets so Android never prefers old icons
+  const densities = [
+    { dir: 'mipmap-mdpi', launcher: 48, adaptive: 108 },
+    { dir: 'mipmap-hdpi', launcher: 72, adaptive: 162 },
+    { dir: 'mipmap-xhdpi', launcher: 96, adaptive: 216 },
+    { dir: 'mipmap-xxhdpi', launcher: 144, adaptive: 324 },
+    { dir: 'mipmap-xxxhdpi', launcher: 192, adaptive: 432 },
+  ];
+
+  for (const { dir } of densities) {
+    const outDir = path.join(resRoot, dir);
+    if (!fs.existsSync(outDir)) continue;
+    for (const stale of ['ic_launcher.webp', 'ic_launcher_round.webp', 'ic_launcher_foreground.webp']) {
+      const p = path.join(outDir, stale);
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    }
+  }
+
+  // Adaptive Icon background color + v26 descriptors
+  const valuesDir = path.join(resRoot, 'values');
+  fs.mkdirSync(valuesDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(valuesDir, 'ic_launcher_background.xml'),
+    '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#0B1018</color>\n</resources>\n',
+    'utf8'
+  );
+
+  const anydpiDir = path.join(resRoot, 'mipmap-anydpi-v26');
+  fs.mkdirSync(anydpiDir, { recursive: true });
+  const adaptiveXml = [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">',
+    '    <background android:drawable="@mipmap/ic_launcher_background" />',
+    '    <foreground android:drawable="@mipmap/ic_launcher_foreground" />',
+    '</adaptive-icon>',
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(anydpiDir, 'ic_launcher.xml'), adaptiveXml, 'utf8');
+  fs.writeFileSync(path.join(anydpiDir, 'ic_launcher_round.xml'), adaptiveXml, 'utf8');
+
+  if (!fs.existsSync(fullIcon)) return;
+
+  let hasConvert = false;
+  try {
+    execFileSync('convert', ['-version'], { stdio: 'ignore' });
+    hasConvert = true;
+  } catch {
+    hasConvert = false;
+  }
+
+  if (!hasConvert) {
+    console.log('[android-config] Updated adaptive icon XMLs; ImageMagick not found for local mipmap PNG resize (CI will generate mipmap PNGs).');
+    return;
+  }
+
+  for (const { dir, launcher, adaptive } of densities) {
+    const outDir = path.join(resRoot, dir);
+    fs.mkdirSync(outDir, { recursive: true });
+    execFileSync('convert', [fullIcon, '-resize', `${launcher}x${launcher}`, '-strip', path.join(outDir, 'ic_launcher.png')]);
+    execFileSync('convert', [fullIcon, '-resize', `${launcher}x${launcher}`, '-strip', path.join(outDir, 'ic_launcher_round.png')]);
+    execFileSync('convert', [
+      fs.existsSync(fgIcon) ? fgIcon : fullIcon,
+      '-resize',
+      `${adaptive}x${adaptive}`,
+      '-strip',
+      path.join(outDir, 'ic_launcher_foreground.png'),
+    ]);
+    execFileSync('convert', [
+      fs.existsSync(bgIcon) ? bgIcon : fullIcon,
+      '-resize',
+      `${adaptive}x${adaptive}`,
+      '-strip',
+      path.join(outDir, 'ic_launcher_background.png'),
+    ]);
+  }
+  console.log('[android-config] Synced adaptive & legacy launcher mipmaps from public/icon*.png');
 }
 
 function patchMainActivity() {
@@ -215,8 +327,14 @@ function patchMainActivity() {
   fs.writeFileSync(mainActPath, immersiveMain, 'utf8');
 }
 
-const { versionCode, versionName } = resolveVersionMeta();
+if (!fs.existsSync('android')) {
+  console.log('[android-config] android/ directory not found yet (Capacitor adds this during CI build). Skipping sync.');
+  process.exit(0);
+}
+
+const { existingCode, versionCode, versionName } = resolveVersionMeta();
 patchManifest();
 patchStyles();
+patchAndroidIcons();
 patchMainActivity();
-patchBuildGradle(versionCode, versionName);
+patchBuildGradle(existingCode, versionCode, versionName);

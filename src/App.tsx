@@ -48,7 +48,9 @@ import {
   GateClueInfo,
   getTrackedObjectiveFromClue,
 } from './game/gateGuidance';
-import { applyUiTheme, getUiThemeById, UiThemeId } from './game/themes';
+import { applyUiTheme, DEFAULT_UI_THEME_ID, getUiThemeById, UiThemeId } from './game/themes';
+import { normalizeStarterStage, STARTER_EVOLUTION_STAGES } from './game/skinTraits';
+import { normalizeStarterSwordStage, STARTER_SWORD_EVOLUTION_STAGES } from './game/swordTraits';
 import {
   DEFAULT_TITLE_ID,
   evaluateNewTitles,
@@ -85,6 +87,8 @@ import {
   SWORD_SKINS,
 } from './game/progression';
 import { cloneDefaultTouchHud, createFreshSave, hydrateTouchHudFromCapacitor, loadSaveData, persistSaveData } from './game/storage';
+import { APP_VERSION } from './game/uiConstants';
+import { startGamepadPolling } from './game/gamepad';
 import { RoomSnapshot, roomsService } from './services/rooms';
 import {
   getActualOrientation,
@@ -115,6 +119,7 @@ import {
   QuestId,
   RELICS,
   RelicId,
+  ResourceKey,
   SaveData,
   ShrineId,
   SkillNodeId,
@@ -230,6 +235,10 @@ export default function App() {
   langRef.current = lang;
   const adminStateRef = useRef<OwnerAdminState>(adminState);
   adminStateRef.current = adminState;
+  const passcodeModalOpenRef = useRef<boolean>(passcodeModalOpen);
+  passcodeModalOpenRef.current = passcodeModalOpen;
+  const adminModalOpenRef = useRef<boolean>(adminModalOpen);
+  adminModalOpenRef.current = adminModalOpen;
   const hudRef = useRef<HudSnapshot | null>(hud);
   hudRef.current = hud;
   const defeatContextRef = useRef(defeatContext);
@@ -299,7 +308,38 @@ export default function App() {
     const unsubBossHit = roomsService.subscribeBossHit((hit) => {
       engineRef.current?.applyRemoteBossHit(hit);
     });
+    const unsubWorld = roomsService.subscribeWorldState((world) => {
+      updateSave((prev) => {
+        const curDoors = prev.openedDoors ?? [];
+        const curSc = prev.openedShortcuts ?? [];
+        const curKeys = prev.unlockedKeys ?? [];
+        const addMissing = <T extends string>(base: T[], incoming: string[]): T[] | null => {
+          const seen = new Set<string>(base);
+          let added = false;
+          const out = [...base];
+          for (const id of incoming) {
+            if (!seen.has(id)) {
+              seen.add(id);
+              out.push(id as T);
+              added = true;
+            }
+          }
+          return added ? out : null;
+        };
+        const nextDoors = addMissing(curDoors, world.openedDoors);
+        const nextSc = addMissing(curSc, world.openedShortcuts);
+        const nextKeys = addMissing(curKeys, world.unlockedKeys);
+        if (!nextDoors && !nextSc && !nextKeys) return prev;
+        return {
+          ...prev,
+          openedDoors: nextDoors ?? curDoors,
+          openedShortcuts: nextSc ?? curSc,
+          unlockedKeys: nextKeys ?? curKeys,
+        };
+      });
+    });
     return () => {
+      unsubWorld();
       unsubBossHit();
       unsubBossEvent();
       unsubBossState();
@@ -307,7 +347,7 @@ export default function App() {
       unsub();
       cleanup();
     };
-  }, []);
+  }, [updateSave]);
 
   // Keep engine co-op role & callbacks synced with active room state
   useEffect(() => {
@@ -319,6 +359,14 @@ export default function App() {
       onBossHit: (hit) => roomsService.sendBossHit(hit),
       onBossStateImmediate: (boss) => roomsService.sendBossState(boss, true),
     });
+    if (activeCoopRole !== 'solo') {
+      const cur = saveRef.current;
+      roomsService.sendWorldUnlock({
+        openedDoors: cur.openedDoors ?? [],
+        openedShortcuts: cur.openedShortcuts ?? [],
+        unlockedKeys: cur.unlockedKeys ?? [],
+      });
+    }
     if (activeCoopRole === 'guest') {
       const latest = roomsService.getLatestBoss();
       if (latest) engine.applyRemoteBossState(latest);
@@ -381,14 +429,17 @@ export default function App() {
   useEffect(() => {
     const syncViewport = () => {
       const coarse = window.matchMedia?.('(pointer: coarse)').matches;
-      setIsTouchDevice(Boolean(coarse || navigator.maxTouchPoints > 0 || window.innerWidth < 860));
+      const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+      setIsTouchDevice(Boolean(coarse || hasTouch || window.innerWidth < 1024));
       setActualOrientation(getActualOrientation());
       engineRef.current?.resize();
     };
     syncViewport();
     const unsubFs = subscribeFullscreenChange((active) => {
       setIsFullscreen(active);
+      syncViewport();
       requestAnimationFrame(() => engineRef.current?.resize());
+      window.setTimeout(() => engineRef.current?.resize(), 120);
     });
     window.addEventListener('resize', syncViewport);
     window.addEventListener('orientationchange', syncViewport);
@@ -419,7 +470,8 @@ export default function App() {
   }, [updateSave]);
 
   const touchActive =
-    save.showTouchControls === 'always' || (save.showTouchControls === 'auto' && isTouchDevice);
+    save.showTouchControls === 'always' ||
+    (save.showTouchControls === 'auto' && (isTouchDevice || isFullscreen));
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -442,6 +494,7 @@ export default function App() {
         }
       },
       onRoomEnter: (roomId, newlyDiscovered) => {
+        setLockedGateClue(null);
         updateSave((prev) => ({
           ...prev,
           startedWorld: true,
@@ -460,6 +513,7 @@ export default function App() {
         );
       },
       onShortcutOpened: (shortcutId) => {
+        roomsService.sendWorldUnlock({ openedShortcuts: [shortcutId] });
         updateSave((prev) =>
           prev.openedShortcuts.includes(shortcutId)
             ? prev
@@ -497,6 +551,9 @@ export default function App() {
             resources: nextResources,
           };
         });
+        if (newlyOpened) {
+          roomsService.sendWorldUnlock({ openedDoors: [doorId] });
+        }
         if (newlyOpened && reward) {
           const r = reward as ReturnType<typeof rollModestReward>;
           if (r.kind === 'flask') engineRef.current?.refillOneFlask();
@@ -690,6 +747,7 @@ export default function App() {
           };
         });
         if (stats.grantedKey) {
+          roomsService.sendWorldUnlock({ unlockedKeys: [stats.grantedKey] });
           engineRef.current?.pushExternalToast('key', 1, getKeyLabel(langRef.current, stats.grantedKey));
         }
         if (modestBonus) {
@@ -798,6 +856,13 @@ export default function App() {
       },
       onPlayTimeTick: (deltaSec) => {
         updateSave((prev) => ({ ...prev, playTimeSec: prev.playTimeSec + deltaSec }));
+      },
+      onCheckpointReached: (roomId, x) => {
+        updateSave((prev) => ({
+          ...prev,
+          checkpointRoomId: roomId,
+          checkpointX: x,
+        }));
       },
     });
     engineRef.current = engine;
@@ -1046,6 +1111,84 @@ export default function App() {
     openMap,
   ]);
 
+  // Standard W3C Gamepad / Bluetooth Controller polling (Android & Desktop)
+  useEffect(() => {
+    const anyModalBlocking =
+      Boolean(mapOpenFrom) ||
+      Boolean(diffModalMode) ||
+      langModalOpen ||
+      wardrobeOpen ||
+      loadoutOpen ||
+      bossRushModalOpen ||
+      ngPlusModalOpen ||
+      passcodeModalOpen ||
+      adminModalOpen ||
+      moreMenuOpen ||
+      hudEditorOpen ||
+      codexOpen ||
+      settingsOpen ||
+      creditsOpen ||
+      onlineModalOpen;
+
+    return startGamepadPolling({
+      isGameplayActive: () =>
+        screen === 'FIGHTING' && !anyModalBlocking,
+      onMove: (x, y) => {
+        engineRef.current?.setInput({ moveX: x, moveY: y });
+      },
+      onAction: (action) => {
+        if (action === 'jump') {
+          engineRef.current?.setInput({ jumpHeld: true });
+        }
+        engineRef.current?.triggerAction(action);
+      },
+      onJumpRelease: () => {
+        engineRef.current?.setInput({ jumpHeld: false });
+      },
+      onGuardChange: (held) => {
+        engineRef.current?.setInput({ guardHeld: held });
+      },
+      onCrawlChange: (held) => {
+        engineRef.current?.setInput({ crawlHeld: held });
+      },
+      onSprintChange: (held) => {
+        engineRef.current?.setInput({ sprintHeld: held });
+      },
+      onPause: () => {
+        if (screen === 'FIGHTING' && !anyModalBlocking) {
+          engineRef.current?.setPaused(true);
+          setScreen('PAUSED');
+        } else if (screen === 'PAUSED' && !anyModalBlocking) {
+          engineRef.current?.setPaused(false);
+          setScreen('FIGHTING');
+        }
+      },
+      onMap: () => {
+        if (screen === 'FIGHTING' && !anyModalBlocking) {
+          openMap('FIGHTING');
+        }
+      },
+    });
+  }, [
+    screen,
+    mapOpenFrom,
+    diffModalMode,
+    langModalOpen,
+    wardrobeOpen,
+    loadoutOpen,
+    bossRushModalOpen,
+    ngPlusModalOpen,
+    passcodeModalOpen,
+    adminModalOpen,
+    moreMenuOpen,
+    hudEditorOpen,
+    codexOpen,
+    settingsOpen,
+    creditsOpen,
+    onlineModalOpen,
+    openMap,
+  ]);
+
   const enterWorld = useCallback(
     (targetSave: SaveData, roomId?: string, restoreVitals = false) => {
       soundEngine.unlock();
@@ -1087,7 +1230,7 @@ export default function App() {
           saveRef.current.orientationMode ?? 'auto',
           saveRef.current.graphicsQuality ?? 'medium',
           saveRef.current.touchHud,
-          saveRef.current.uiTheme ?? 'obsidian_gold',
+          getUiThemeById(saveRef.current.uiTheme).id,
           saveRef.current.storyTrackerEnabled ?? true
         );
         persistSaveData(fresh);
@@ -1134,6 +1277,27 @@ export default function App() {
     },
     []
   );
+
+  const handleRespawnAtCheckpoint = useCallback(() => {
+    const cpRoom = saveRef.current.checkpointRoomId;
+    const cpX = saveRef.current.checkpointX;
+    if (!cpRoom || cpX === undefined) return;
+    soundEngine.unlock();
+    soundEngine.playShrineRest();
+    keysRef.current.clear();
+    const nextSave: SaveData = {
+      ...saveRef.current,
+      currentRoomId: cpRoom,
+    };
+    persistSaveData(nextSave);
+    setSave(nextSave);
+    saveRef.current = nextSave;
+    setLastGuiltDrop(null);
+    setDefeatContext(null);
+    setMapOpenFrom(null);
+    setScreen('FIGHTING');
+    engineRef.current?.restoreAtCheckpoint(nextSave, cpRoom, cpX);
+  }, []);
 
   const handleRetryBossArena = useCallback(() => {
     const targetRoomId =
@@ -1210,7 +1374,7 @@ export default function App() {
           saveRef.current.orientationMode ?? 'auto',
           saveRef.current.graphicsQuality ?? 'medium',
           saveRef.current.touchHud,
-          saveRef.current.uiTheme ?? 'obsidian_gold',
+          getUiThemeById(saveRef.current.uiTheme).id,
           saveRef.current.storyTrackerEnabled ?? true
         );
         if (targetRoomId) {
@@ -1328,7 +1492,7 @@ export default function App() {
   const handleToggleFullscreen = useCallback(async () => {
     soundEngine.unlock();
     soundEngine.playUiTick();
-    const res = await toggleFullscreen(viewportRef.current);
+    const res = await toggleFullscreen(document.documentElement);
     if (res === 'blocked') {
       showViewportToast(getViewportStrings(langRef.current).fullscreenBlocked);
     } else {
@@ -1496,6 +1660,120 @@ export default function App() {
     },
     [updateSave]
   );
+
+  const handleEvolveStarter = useCallback(() => {
+    soundEngine.unlock();
+    const curStage = normalizeStarterStage(saveRef.current.starterStage);
+    if (curStage >= 3) return;
+    const nextStage = (curStage + 1) as 2 | 3;
+    const stageInfo = STARTER_EVOLUTION_STAGES[nextStage];
+    const reqEntries: [ResourceKey, number][] = stageInfo.upgradeMaterials
+      ? (Object.entries(stageInfo.upgradeMaterials) as [ResourceKey, number | undefined][]).filter(
+          (entry): entry is [ResourceKey, number] => (entry[1] ?? 0) > 0
+        )
+      : stageInfo.upgradeResource && stageInfo.upgradeResourceAmount
+        ? [[stageInfo.upgradeResource, stageInfo.upgradeResourceAmount]]
+        : [];
+    const hasResources =
+      saveRef.current.embers >= stageInfo.upgradeAsh &&
+      reqEntries.every(([k, amt]) => saveRef.current.resources[k] >= amt);
+    if (!hasResources) {
+      soundEngine.playBlock();
+      return;
+    }
+    soundEngine.playLevelUp();
+    updateSave((prev) => {
+      const stage = normalizeStarterStage(prev.starterStage);
+      if (stage >= 3) return prev;
+      const target = (stage + 1) as 2 | 3;
+      const info = STARTER_EVOLUTION_STAGES[target];
+      const mats: [ResourceKey, number][] = info.upgradeMaterials
+        ? (Object.entries(info.upgradeMaterials) as [ResourceKey, number | undefined][]).filter(
+            (entry): entry is [ResourceKey, number] => (entry[1] ?? 0) > 0
+          )
+        : info.upgradeResource && info.upgradeResourceAmount
+          ? [[info.upgradeResource, info.upgradeResourceAmount]]
+          : [];
+      if (prev.embers < info.upgradeAsh) return prev;
+      if (!mats.every(([k, amt]) => prev.resources[k] >= amt)) {
+        return prev;
+      }
+      const nextResources = { ...prev.resources };
+      for (const [k, amt] of mats) {
+        nextResources[k] = Math.max(0, nextResources[k] - amt);
+      }
+      const unlockedSkins = prev.unlockedSkins.includes('eclipse_knight')
+        ? prev.unlockedSkins
+        : (['eclipse_knight', ...prev.unlockedSkins] as CharacterSkinId[]);
+      return {
+        ...prev,
+        embers: prev.embers - info.upgradeAsh,
+        resources: nextResources,
+        starterStage: target,
+        unlockedSkins,
+        equippedSkin: 'eclipse_knight',
+      };
+    });
+    const isArabic = langRef.current === 'ar';
+    const evolvedTitle = isArabic ? stageInfo.titleAr : stageInfo.titleEn;
+    setViewportToast(
+      isArabic ? `تم تطوير البطل: ${evolvedTitle}` : `Starter Evolved: ${evolvedTitle}`
+    );
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setViewportToast(null), 4200);
+  }, [updateSave]);
+
+  const handleEvolveStarterSword = useCallback(() => {
+    soundEngine.unlock();
+    const curStage = normalizeStarterSwordStage(saveRef.current.starterSwordStage);
+    if (curStage >= 3) return;
+    const nextStage = (curStage + 1) as 2 | 3;
+    const stageInfo = STARTER_SWORD_EVOLUTION_STAGES[nextStage];
+    const reqEntries = (
+      Object.entries(stageInfo.upgradeMaterials) as [ResourceKey, number | undefined][]
+    ).filter((entry): entry is [ResourceKey, number] => (entry[1] ?? 0) > 0);
+    const hasResources =
+      saveRef.current.embers >= stageInfo.upgradeAsh &&
+      reqEntries.every(([k, amt]) => saveRef.current.resources[k] >= amt);
+    if (!hasResources) {
+      soundEngine.playBlock();
+      return;
+    }
+    soundEngine.playLevelUp();
+    updateSave((prev) => {
+      const stage = normalizeStarterSwordStage(prev.starterSwordStage);
+      if (stage >= 3) return prev;
+      const target = (stage + 1) as 2 | 3;
+      const info = STARTER_SWORD_EVOLUTION_STAGES[target];
+      const mats = (
+        Object.entries(info.upgradeMaterials) as [ResourceKey, number | undefined][]
+      ).filter((entry): entry is [ResourceKey, number] => (entry[1] ?? 0) > 0);
+      if (prev.embers < info.upgradeAsh) return prev;
+      if (!mats.every(([k, amt]) => prev.resources[k] >= amt)) return prev;
+      const nextResources = { ...prev.resources };
+      for (const [k, amt] of mats) {
+        nextResources[k] = Math.max(0, nextResources[k] - amt);
+      }
+      const unlockedSwordSkins = prev.unlockedSwordSkins.includes('eclipse_greatsword')
+        ? prev.unlockedSwordSkins
+        : (['eclipse_greatsword', ...prev.unlockedSwordSkins] as SwordSkinId[]);
+      return {
+        ...prev,
+        embers: prev.embers - info.upgradeAsh,
+        resources: nextResources,
+        starterSwordStage: target,
+        unlockedSwordSkins,
+        equippedSwordSkin: 'eclipse_greatsword',
+      };
+    });
+    const isArabic = langRef.current === 'ar';
+    const evolvedTitle = isArabic ? stageInfo.titleAr : stageInfo.titleEn;
+    setViewportToast(
+      isArabic ? `تم تطوير السيف: ${evolvedTitle}` : `Greatsword Evolved: ${evolvedTitle}`
+    );
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setViewportToast(null), 4200);
+  }, [updateSave]);
 
   const handleClaimQuest = useCallback(
     (questId: QuestId) => {
@@ -1777,7 +2055,7 @@ export default function App() {
       saveRef.current.orientationMode ?? 'auto',
       saveRef.current.graphicsQuality ?? 'medium',
       saveRef.current.touchHud,
-      saveRef.current.uiTheme ?? 'obsidian_gold',
+      getUiThemeById(saveRef.current.uiTheme).id,
       saveRef.current.storyTrackerEnabled ?? true
     );
     const nextSave: SaveData = {
@@ -1793,6 +2071,8 @@ export default function App() {
       level: saveRef.current.level,
       xp: saveRef.current.xp,
       skinTokens: saveRef.current.skinTokens,
+      starterStage: normalizeStarterStage(saveRef.current.starterStage),
+      starterSwordStage: normalizeStarterSwordStage(saveRef.current.starterSwordStage),
       unlockedSkins: saveRef.current.unlockedSkins,
       equippedSkin: saveRef.current.equippedSkin,
       unlockedSwordSkins: saveRef.current.unlockedSwordSkins,
@@ -1811,6 +2091,8 @@ export default function App() {
       ngPlusCycle: saveRef.current.ngPlusCycle + 1,
       bossRushBestSec: saveRef.current.bossRushBestSec,
       bossRushCompletedCount: saveRef.current.bossRushCompletedCount,
+      checkpointRoomId: undefined,
+      checkpointX: undefined,
     };
     persistSaveData(nextSave);
     setSave(nextSave);
@@ -1825,6 +2107,7 @@ export default function App() {
       if (screen === 'FIGHTING') {
         engineRef.current?.setPaused(true);
       }
+      adminModalOpenRef.current = true;
       setAdminModalOpen(true);
       return;
     }
@@ -1837,6 +2120,7 @@ export default function App() {
       if (screen === 'FIGHTING') {
         engineRef.current?.setPaused(true);
       }
+      passcodeModalOpenRef.current = true;
       setPasscodeModalOpen(true);
     }
   }, [screen]);
@@ -1844,16 +2128,18 @@ export default function App() {
   const handlePasscodeSuccess = useCallback(() => {
     soundEngine.unlock();
     soundEngine.playLevelUp();
-    setAdminState((prev) => {
-      const next: OwnerAdminState = { ...prev, unlocked: true };
-      persistOwnerAdminState(next);
-      return next;
-    });
+    const nextAdmin: OwnerAdminState = { ...adminStateRef.current, unlocked: true };
+    adminStateRef.current = nextAdmin;
+    persistOwnerAdminState(nextAdmin);
+    setAdminState(nextAdmin);
+    passcodeModalOpenRef.current = false;
+    adminModalOpenRef.current = true;
     setPasscodeModalOpen(false);
     setAdminModalOpen(true);
   }, []);
 
   const handleClosePasscodeModal = useCallback(() => {
+    passcodeModalOpenRef.current = false;
     setPasscodeModalOpen(false);
     if (
       screen === 'FIGHTING' &&
@@ -1864,7 +2150,7 @@ export default function App() {
       !loadoutOpen &&
       !bossRushModalOpen &&
       !ngPlusModalOpen &&
-      !adminModalOpen
+      !adminModalOpenRef.current
     ) {
       engineRef.current?.setPaused(false);
     }
@@ -1877,10 +2163,10 @@ export default function App() {
     loadoutOpen,
     bossRushModalOpen,
     ngPlusModalOpen,
-    adminModalOpen,
   ]);
 
   const handleCloseAdminModal = useCallback(() => {
+    adminModalOpenRef.current = false;
     setAdminModalOpen(false);
     if (
       screen === 'FIGHTING' &&
@@ -1891,7 +2177,7 @@ export default function App() {
       !loadoutOpen &&
       !bossRushModalOpen &&
       !ngPlusModalOpen &&
-      !passcodeModalOpen
+      !passcodeModalOpenRef.current
     ) {
       engineRef.current?.setPaused(false);
     }
@@ -1904,7 +2190,6 @@ export default function App() {
     loadoutOpen,
     bossRushModalOpen,
     ngPlusModalOpen,
-    passcodeModalOpen,
   ]);
 
   const handleAdminUnlockAllSkins = useCallback(() => {
@@ -2166,8 +2451,10 @@ export default function App() {
       oneHitKill: false,
       unlockGatesOnTeleport: true,
     };
+    adminStateRef.current = locked;
     persistOwnerAdminState(locked);
     setAdminState(locked);
+    adminModalOpenRef.current = false;
     setAdminModalOpen(false);
     if (
       screen === 'FIGHTING' &&
@@ -2178,7 +2465,7 @@ export default function App() {
       !loadoutOpen &&
       !bossRushModalOpen &&
       !ngPlusModalOpen &&
-      !passcodeModalOpen
+      !passcodeModalOpenRef.current
     ) {
       engineRef.current?.setPaused(false);
     }
@@ -2191,7 +2478,6 @@ export default function App() {
     loadoutOpen,
     bossRushModalOpen,
     ngPlusModalOpen,
-    passcodeModalOpen,
   ]);
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -2275,6 +2561,8 @@ export default function App() {
               ) : (
                 <span>{formatStr(t.bossesSlain, { done: 0, total: 30 })}</span>
               )}
+              <span aria-hidden="true" className="text-[#8d8170]">·</span>
+              <span className="text-[#94a3b8]">v{APP_VERSION}</span>
             </div>
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {(() => {
@@ -2335,12 +2623,61 @@ export default function App() {
             </div>
           </div>
 
-          <div className="relative px-6 pt-3 pb-[max(20px,calc(env(safe-area-inset-bottom)+14px))] flex flex-col items-center text-center animate-panel-enter shrink-0">
-            <h1 className="font-display text-4xl sm:text-6xl font-semibold tracking-[0.2em] text-[#f5efe4] drop-shadow-[0_8px_36px_rgba(0,0,0,0.95)]">
-              {t.gameTitle}
-            </h1>
-            <div className="editorial-divider w-44 sm:w-64 my-2.5" />
-            <p className="max-w-md text-xs sm:text-sm text-[#d9d0c1]/90 leading-relaxed drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
+          <div className="relative px-4 sm:px-6 pt-2 pb-[max(18px,calc(env(safe-area-inset-bottom)+12px))] flex flex-col items-center text-center animate-panel-enter shrink-0">
+            <div className="shehab-title-flame-wrap relative flex flex-col items-center px-4 py-1">
+              <div aria-hidden="true" className="shehab-flame-aura" />
+              <div className="relative z-10 flex items-center justify-center gap-2 sm:gap-3">
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 32"
+                  className="h-6 w-5 sm:h-8 sm:w-6 shrink-0 drop-shadow-[0_0_10px_rgba(56,189,248,0.8)]"
+                >
+                  <path
+                    d="M12 2 C15 9 20 14 19 22 C18 27 15 30 12 30 C9 30 6 27 5 22 C4 14 9 9 12 2 Z"
+                    fill="#38bdf8"
+                    opacity="0.9"
+                  />
+                  <path
+                    d="M12 10 C14 15 16 19 15 24 C14.5 27 13 29 12 29 C11 29 9.5 27 9 24 C8 19 10 15 12 10 Z"
+                    fill="#e0f2fe"
+                  />
+                </svg>
+                <div className="flex flex-col items-center leading-none">
+                  <h1
+                    dir="ltr"
+                    className="font-display text-2xl sm:text-5xl font-bold tracking-[0.2em] bg-gradient-to-b from-[#f8fafc] via-[#bae6fd] to-[#64748b] bg-clip-text text-transparent drop-shadow-[0_4px_22px_rgba(56,189,248,0.5)]"
+                  >
+                    SHEHAB SOULS
+                  </h1>
+                  <span
+                    dir="rtl"
+                    className="mt-1 font-display text-base sm:text-2xl font-bold tracking-wide text-[#e0f2fe] drop-shadow-[0_2px_14px_rgba(56,189,248,0.65)]"
+                  >
+                    شهاب سولز
+                  </span>
+                </div>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 32"
+                  className="h-6 w-5 sm:h-8 sm:w-6 shrink-0 drop-shadow-[0_0_10px_rgba(56,189,248,0.8)]"
+                >
+                  <path
+                    d="M12 2 C15 9 20 14 19 22 C18 27 15 30 12 30 C9 30 6 27 5 22 C4 14 9 9 12 2 Z"
+                    fill="#38bdf8"
+                    opacity="0.9"
+                  />
+                  <path
+                    d="M12 10 C14 15 16 19 15 24 C14.5 27 13 29 12 29 C11 29 9.5 27 9 24 C8 19 10 15 12 10 Z"
+                    fill="#e0f2fe"
+                  />
+                </svg>
+              </div>
+              <div
+                aria-hidden="true"
+                className="shehab-heat-shimmer relative z-10 mt-2 h-[2px] w-44 sm:w-64 rounded-full bg-gradient-to-r from-transparent via-[#38bdf8] to-transparent"
+              />
+            </div>
+            <p className="mt-1.5 max-w-md text-[11px] sm:text-sm text-[#cbd5e1]/90 leading-relaxed drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
               {t.tagline}
             </p>
 
@@ -2584,7 +2921,7 @@ export default function App() {
 
       {/* ASHEN SHRINE SANCTUARY */}
       {screen === 'SHRINE' && (
-        <div className="fixed inset-0 z-30">
+        <div className="fixed inset-0 z-[70]">
           <ShrineView
             save={save}
             lang={lang}
@@ -2610,6 +2947,8 @@ export default function App() {
                 `${lang === 'ar' ? 'تم تجهيز اللقب' : 'Title Equipped'}: ${getTitleName(lang, titleId)}`
               );
             }}
+            onEvolveStarter={handleEvolveStarter}
+            onEvolveStarterSword={handleEvolveStarterSword}
             onClaimQuest={handleClaimQuest}
             onFastTravel={handleRespawnAtShrine}
             onOpenMap={() => openMap('SHRINE')}
@@ -2641,6 +2980,7 @@ export default function App() {
               engineRef.current?.setPaused(true);
               setScreen('PAUSED');
             }}
+            onInteract={() => engineRef.current?.triggerAction('interact')}
             activeRoomCode={roomSnap.room?.code ?? null}
             activeRoomRole={roomSnap.room?.role ?? null}
             activeRoomConnected={
@@ -2772,7 +3112,14 @@ export default function App() {
             touchHud={save.touchHud}
             hudOpacity={save.hudOpacity ?? 0.92}
             hudCompact={save.hudCompact ?? false}
+            hasTopTracker={Boolean(
+              computeWaypointHint(hud.roomId, save.trackedObjective, lang) ||
+                (!hud.bossActive &&
+                  save.storyTrackerEnabled !== false &&
+                  computeStoryPathGuidance(save, hud.roomId, lang))
+            )}
             isSprinting={hud.isSprinting}
+            isCrawling={hud.isCrawling}
             onMove={(x, y) => engineRef.current?.setInput({ moveX: x, moveY: y })}
             onAction={(a) => {
               if (a === 'jump') {
@@ -2822,15 +3169,25 @@ export default function App() {
 
       {/* PAUSE OVERLAY */}
       {screen === 'PAUSED' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 backdrop-blur-sm px-5">
-          <div className="w-full max-w-sm obsidian-panel animate-panel-enter p-6 flex flex-col gap-4 text-center max-h-[92dvh] overflow-y-auto no-scrollbar">
-            <div>
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/72 backdrop-blur-sm px-4 py-2"
+          onClick={(ev) => {
+            if (ev.target === ev.currentTarget) resumeFight();
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={t.paused}
+            className="w-full max-w-sm obsidian-panel animate-panel-enter p-5 sm:p-6 flex flex-col gap-3.5 text-center max-h-[92dvh] overflow-y-auto overscroll-contain touch-pan-y pause-menu-scroll no-scrollbar"
+          >
+            <div className="shrink-0">
               <h2 className="font-display text-2xl font-semibold tracking-[0.18em] text-[#f3ece0]">
                 {t.paused}
               </h2>
               {hud && (
                 <p className="text-xs text-[#a89f91] mt-1 font-mono-num">
-                  {getRoomNameByEnglish(lang, hud.roomName)} · {getTierName(lang, hud.regionTier)} · {completionPct}%
+                  {getRoomNameByEnglish(lang, hud.roomName)} · {getTierName(lang, hud.regionTier)} · {completionPct}% · v{APP_VERSION}
                 </p>
               )}
               <div className="editorial-divider mt-3" />
@@ -2839,25 +3196,33 @@ export default function App() {
               <button
                 type="button"
                 onClick={resumeFight}
-                className="min-h-[46px] w-full obsidian-btn-primary text-sm font-medium flex items-center justify-center gap-2"
+                className="min-h-[46px] w-full obsidian-btn-primary text-sm font-medium flex items-center justify-center gap-2 cursor-pointer active:scale-[0.96]"
               >
-                <Play className="h-4 w-4" />
-                {t.resume}
+                <Play className="h-4 w-4 shrink-0" />
+                <span>{t.resume}</span>
               </button>
               <button
                 type="button"
-                onClick={() => openMap('PAUSED')}
-                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiTick();
+                  openMap('PAUSED');
+                }}
+                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.96]"
               >
-                <Compass className="h-4 w-4" />
-                {w.worldMap}
+                <Compass className="h-4 w-4 shrink-0" />
+                <span>{w.worldMap}</span>
               </button>
               <button
                 type="button"
-                onClick={() => setLoadoutOpen(true)}
-                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiTick();
+                  setLoadoutOpen(true);
+                }}
+                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.96]"
               >
-                <Sparkles className="h-4 w-4 text-[#7ce2ff]" />
+                <Sparkles className="h-4 w-4 text-[#7ce2ff] shrink-0" />
                 <span>{e.loadoutTab} &amp; {e.skillsTab}</span>
                 {save.skillPoints > 0 && (
                   <span className="px-1.5 py-0.5 text-[10px] font-mono-num bg-[#d99b4c] text-[#140e08] font-bold leading-none">
@@ -2867,10 +3232,14 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setWardrobeOpen(true)}
-                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiTick();
+                  setWardrobeOpen(true);
+                }}
+                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.96]"
               >
-                <Sparkles className="h-4 w-4" />
+                <Sparkles className="h-4 w-4 shrink-0" />
                 <span>{p.wardrobe} &amp; {p.quests}</span>
                 {readyQuestCount > 0 && (
                   <span className="px-1.5 py-0.5 text-[10px] font-mono-num bg-[#d99b4c] text-[#140e08] font-bold leading-none">
@@ -2880,18 +3249,26 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setBossRushModalOpen(true)}
-                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiTick();
+                  setBossRushModalOpen(true);
+                }}
+                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.96]"
               >
-                <Swords className="h-4 w-4 text-[#f5c784]" />
+                <Swords className="h-4 w-4 text-[#f5c784] shrink-0" />
                 <span>{e.bossRushBtn}</span>
               </button>
               <button
                 type="button"
-                onClick={() => setOnlineModalOpen(true)}
-                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiTick();
+                  setOnlineModalOpen(true);
+                }}
+                className="min-h-[44px] w-full obsidian-btn-secondary text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.96]"
               >
-                <Cloud className="h-4 w-4 text-[#d99b4c]" />
+                <Cloud className="h-4 w-4 text-[#d99b4c] shrink-0" />
                 <span>
                   {lang === 'ar' ? 'الأونلاين' : 'Online'}
                   {roomSnap.room ? ` · ${roomSnap.room.code}` : ''}
@@ -2908,16 +3285,24 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setDiffModalMode('change')}
-                className="min-h-[44px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiTick();
+                  setDiffModalMode('change');
+                }}
+                className="min-h-[44px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.96]"
               >
-                <Shield className="h-4 w-4" style={{ color: diffCfg.badgeColor }} />
-                {w.difficulty}: {diffLoc.name}
+                <Shield className="h-4 w-4 shrink-0" style={{ color: diffCfg.badgeColor }} />
+                <span>{w.difficulty}: {diffLoc.name}</span>
               </button>
               <button
                 type="button"
-                onClick={() => setHudEditorOpen(true)}
-                className="min-h-[42px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiTick();
+                  setHudEditorOpen(true);
+                }}
+                className="min-h-[42px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.96]"
               >
                 <span>{lang === 'ar' ? 'تخصيص الأزرار وواجهة اللمس' : 'Controls & HUD Layout'}</span>
               </button>
@@ -2941,8 +3326,12 @@ export default function App() {
                       <button
                         key={qual}
                         type="button"
-                        onClick={() => handleSetGraphicsQuality(qual)}
-                        className={`min-h-[34px] px-1.5 text-[11px] border transition-colors flex items-center justify-center ${
+                        onClick={() => {
+                          soundEngine.unlock();
+                          soundEngine.playUiTick();
+                          handleSetGraphicsQuality(qual);
+                        }}
+                        className={`min-h-[34px] px-1.5 text-[11px] border transition-colors flex items-center justify-center cursor-pointer active:scale-[0.96] ${
                           active
                             ? 'border-[#d99b4c]/85 bg-[#2a1f14] text-[#f5d29c]'
                             : 'border-[#3f372e]/70 bg-[#110f0d] text-[#b8ae9f] hover:border-[#6e604f]'
@@ -2956,36 +3345,52 @@ export default function App() {
               </div>
               <button
                 type="button"
-                onClick={handleToggleFullscreen}
-                className="min-h-[42px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiTick();
+                  handleToggleFullscreen();
+                }}
+                className="min-h-[42px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.96]"
               >
                 {isFullscreen ? (
-                  <Minimize2 className="h-4 w-4 text-[#f5c784]" />
+                  <Minimize2 className="h-4 w-4 text-[#f5c784] shrink-0" />
                 ) : (
-                  <Maximize2 className="h-4 w-4" />
+                  <Maximize2 className="h-4 w-4 shrink-0" />
                 )}
-                {isFullscreen ? v.exitFullscreen : v.fullscreen}
+                <span>{isFullscreen ? v.exitFullscreen : v.fullscreen}</span>
               </button>
               <button
                 type="button"
-                onClick={() => setLangModalOpen(true)}
-                className="min-h-[42px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiTick();
+                  setLangModalOpen(true);
+                }}
+                className="min-h-[42px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.96]"
               >
-                <Globe className="h-4 w-4" />
-                {t.language}: {langMeta.nativeName}
+                <Globe className="h-4 w-4 shrink-0" />
+                <span>{t.language}: {langMeta.nativeName}</span>
               </button>
               <button
                 type="button"
-                onClick={() => handleRespawnAtShrine(save.lastShrineId)}
-                className="min-h-[42px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiTick();
+                  handleRespawnAtShrine(save.lastShrineId);
+                }}
+                className="min-h-[42px] w-full obsidian-btn-ghost text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.96]"
               >
-                <Flame className="h-4 w-4 text-[#f5b971]" />
-                {w.returnLastShrine}
+                <Flame className="h-4 w-4 text-[#f5b971] shrink-0" />
+                <span>{w.returnLastShrine}</span>
               </button>
               <button
                 type="button"
-                onClick={handleQuitToTitle}
-                className="min-h-[40px] w-full bg-transparent hover:bg-[#1e1a16]/60 text-[#a89f91] hover:text-[#e6dfd4] text-sm border border-transparent hover:border-[#6e604f]/40 transition-colors"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiTick();
+                  handleQuitToTitle();
+                }}
+                className="min-h-[40px] w-full bg-transparent hover:bg-[#1e1a16]/60 text-[#a89f91] hover:text-[#e6dfd4] text-sm border border-transparent hover:border-[#6e604f]/40 transition-colors cursor-pointer active:scale-[0.96]"
               >
                 {w.quitToTitle}
               </button>
@@ -3005,14 +3410,16 @@ export default function App() {
         shadeLostOnLastDeath={shadeLostOnLastDeath}
         bossRushActive={Boolean(hud?.bossRushActive)}
         lastShrineId={save.lastShrineId}
+        checkpointRoomId={save.checkpointRoomId}
         onRespawnAtShrine={handleRespawnAtShrine}
+        onRespawnAtCheckpoint={handleRespawnAtCheckpoint}
         onRetryBossArena={handleRetryBossArena}
         onQuitToTitle={handleQuitToTitle}
       />
 
       {/* FINAL VICTORY MODAL (2-Column Native Landscape Redesign) */}
       {screen === 'VICTORY' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/84 backdrop-blur-sm p-3 sm:p-5">
+        <div className="fixed inset-0 z-[85] flex items-center justify-center bg-black/84 backdrop-blur-sm p-3 sm:p-5">
           <div className="w-full max-w-3xl max-h-[92dvh] flex flex-col obsidian-panel animate-panel-enter overflow-hidden">
             <div className="overflow-y-auto touch-auto p-4 sm:p-6">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 items-center">
@@ -3109,7 +3516,7 @@ export default function App() {
 
       {/* Overwrite Confirmation Modal */}
       {confirmOverwrite && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 backdrop-blur-sm p-3 sm:p-5">
+        <div className="fixed inset-0 z-[85] flex items-center justify-center bg-black/82 backdrop-blur-sm p-3 sm:p-5">
           <div className="w-full max-w-sm max-h-[92dvh] overflow-y-auto touch-auto obsidian-panel-crimson animate-panel-enter p-5 sm:p-6 flex flex-col gap-4 text-center">
             <h3 className="font-display text-lg font-semibold tracking-wide text-[#f3ece0]">
               {w.confirmNewGame}
@@ -3251,6 +3658,8 @@ export default function App() {
             `${lang === 'ar' ? 'تم تجهيز اللقب' : 'Title Equipped'}: ${getTitleName(lang, titleId)}`
           );
         }}
+        onEvolveStarter={handleEvolveStarter}
+        onEvolveStarterSword={handleEvolveStarterSword}
         onClaimQuest={handleClaimQuest}
         onClose={() => {
           setWardrobeOpen(false);

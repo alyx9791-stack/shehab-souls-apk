@@ -123,7 +123,7 @@ export function WorldMapModal({
   const totalLore = getTotalLoreNotes();
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/86 backdrop-blur-sm p-2 sm:p-5">
+    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/86 backdrop-blur-sm p-2 sm:p-5">
       <div className="w-full max-w-5xl max-h-[94dvh] flex flex-col obsidian-panel animate-panel-enter overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[#c69a52]/20 bg-[#14100d]/90">
